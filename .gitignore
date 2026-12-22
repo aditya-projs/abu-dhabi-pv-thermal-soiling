@@ -1,0 +1,27 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Python caches & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# macOS metadata
+.DS_Store
+
+# Local reference libraries, papers, manuscripts & raw/generated datasets
+Books/
+Papers/
+Data/
+Notes/
+Results/*.pdf
+Results/*.json
+Results/*.csv
+Results/figures/fig2_thermal_model_comparison.png
+Results/figures/fig4_monthly_loss_attribution.png
+*.pdf
+*.tex
+*.docx

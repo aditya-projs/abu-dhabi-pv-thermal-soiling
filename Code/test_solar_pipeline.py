@@ -1,0 +1,143 @@
+"""Pytest validation suite for Abu Dhabi PV temperature and dust-soiling modeling."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pvlib
+import pytest
+
+from pv_models import (
+    DEFAULT_GAMMA_PDC,
+    DEFAULT_PDC0_W,
+    SHAH2020_DAYS,
+    SHAH2020_POWER_LOSS_FRAC,
+    build_soiling_loss_series,
+    compute_cell_temperatures,
+    compute_poa_irradiance,
+    fit_shah2020_power_law,
+    simulate_dc_output,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "Data"
+RESULTS_DIR = ROOT / "Results"
+
+
+def test_shah2020_calibration_accuracy() -> None:
+    """Power-law fit to Shah et al. (2020) Al Ain data matches measurements within < 1%."""
+    a, b, rmse = fit_shah2020_power_law()
+    pred = a * np.power(SHAH2020_DAYS, b)
+    assert rmse < 0.01
+    assert np.allclose(pred, SHAH2020_POWER_LOSS_FRAC, atol=0.012)
+
+
+def test_thermal_models_zero_irradiance_and_wind_monotonicity() -> None:
+    """At zero irradiance, T_cell == T_air; higher wind cools Faiman & SAPM."""
+    idx = pd.date_range("2023-06-21 00:00", periods=4, freq="h", tz="UTC")
+    poa_zero = pd.Series([0.0, 0.0, 0.0, 0.0], index=idx)
+    t_air = pd.Series([30.0, 32.0, 35.0, 38.0], index=idx)
+    ws = pd.Series([1.0, 2.0, 5.0, 8.0], index=idx)
+
+    temps_night = compute_cell_temperatures(poa_zero, t_air, ws)
+    assert np.allclose(temps_night["temp_cell_faiman"], t_air)
+    assert np.allclose(temps_night["temp_cell_sapm_gp"], t_air)
+    assert np.allclose(temps_night["temp_cell_pvsyst"], t_air)
+
+    poa_high = pd.Series([1000.0, 1000.0, 1000.0, 1000.0], index=idx)
+    t_air_const = pd.Series([40.0, 40.0, 40.0, 40.0], index=idx)
+    temps_day = compute_cell_temperatures(poa_high, t_air_const, ws)
+    # Strictly decreasing cell temperature as wind increases from 1 to 8 m/s
+    assert np.all(np.diff(temps_day["temp_cell_faiman"].values) < 0)
+    assert np.all(np.diff(temps_day["temp_cell_sapm_gp"].values) < 0)
+
+
+def test_pvwatts_stc_zero_loss_limit() -> None:
+    """Clean module at 25 C produces exact proportional STC DC output."""
+    idx = pd.date_range("2023-03-21 08:00", periods=3, freq="h", tz="UTC")
+    poa = pd.Series([0.0, 500.0, 1000.0], index=idx)
+    t_air = pd.Series([25.0, 25.0, 25.0], index=idx)
+    ws = pd.Series([1.0, 1.0, 1.0], index=idx)
+    soil = pd.Series([0.0, 0.0, 0.0], index=idx)
+
+    sim = simulate_dc_output(poa, t_air, ws, soil, pdc0=DEFAULT_PDC0_W, gamma_pdc=DEFAULT_GAMMA_PDC)
+    assert np.allclose(sim["p_ideal_w"].values, [0.0, 200.0, 400.0])
+    # With POA > 0 at T_air=25 C, T_cell > 25 C, so clean thermal power < ideal power
+    assert sim["p_clean_thermal_w"].iloc[1] < sim["p_ideal_w"].iloc[1]
+    assert sim["p_clean_thermal_w"].iloc[2] < sim["p_ideal_w"].iloc[2]
+
+
+def test_soiling_scenarios_monotone_and_bounded() -> None:
+    """Low < Middle < High annual mean soiling loss and all values stay in [0, 0.60]."""
+    idx = pd.date_range("2023-01-01", periods=8760, freq="h", tz="UTC")
+    l_clean = build_soiling_loss_series(idx, "clean")
+    l_low = build_soiling_loss_series(idx, "low")
+    l_mid = build_soiling_loss_series(idx, "middle")
+    l_high = build_soiling_loss_series(idx, "high")
+
+    assert (l_clean == 0.0).all()
+    for s in [l_low, l_mid, l_high]:
+        assert (s >= 0.0).all() and (s <= 0.60).all()
+    assert l_low.mean() < l_mid.mean() < l_high.mean()
+
+
+def test_dust_thermal_coupling_sign() -> None:
+    """Soiled panels absorb less irradiance and therefore run slightly cooler than clean panels."""
+    idx = pd.date_range("2023-07-01 08:00", periods=5, freq="h", tz="UTC")
+    poa = pd.Series([800.0, 900.0, 950.0, 900.0, 700.0], index=idx)
+    t_air = pd.Series([42.0] * 5, index=idx)
+    ws = pd.Series([3.0] * 5, index=idx)
+    soil = pd.Series([0.20] * 5, index=idx)
+
+    sim = simulate_dc_output(poa, t_air, ws, soil, couple_dust_thermal=True)
+    assert (sim["temp_cell_soiled"] < sim["temp_cell_clean"]).all()
+    # Combined loss is slightly less severe than naive sum of (temp_loss + isothermal_dust_loss)
+    e_ideal = sim["p_ideal_w"].sum()
+    e_therm = sim["p_clean_thermal_w"].sum()
+    e_dust = sim["p_dust_isothermal_w"].sum()
+    e_comb = sim["p_combined_w"].sum()
+    assert (1 - e_comb / e_ideal) < (1 - e_therm / e_ideal) + (1 - e_dust / e_ideal)
+
+
+def test_saved_weather_data_integrity() -> None:
+    """Verify fetched Abu Dhabi PVGIS TMY and NASA POWER files are complete and physically valid."""
+    tmy_path = DATA_DIR / "abudhabi_pvgis_tmy.csv"
+    nasa_path = DATA_DIR / "abudhabi_nasa_power_2022_2024.csv"
+    assert tmy_path.exists(), "PVGIS TMY CSV missing"
+    assert nasa_path.exists(), "NASA POWER CSV missing"
+
+    tmy = pd.read_csv(tmy_path, index_col=0, parse_dates=True)
+    assert len(tmy) == 8760
+    for col in ["ghi", "dni", "dhi", "temp_air", "wind_speed"]:
+        assert col in tmy.columns
+        assert tmy[col].isna().sum() == 0
+    assert (tmy["ghi"] >= 0).all()
+    assert (tmy["temp_air"] > 0).all() and (tmy["temp_air"] < 55).all()
+
+    nasa = pd.read_csv(nasa_path, index_col=0, parse_dates=True)
+    assert len(nasa) == (365 + 365 + 366) * 24  # 2022, 2023, 2024 (leap year)
+    assert (nasa["ghi"] >= 0).all()
+    assert "PRECTOTCORR" in nasa.columns
+
+
+def test_generated_results_and_figures_exist() -> None:
+    """Verify summary metrics, CSVs, provenance.json, and <= 5 figures exist and are consistent."""
+    summary_path = RESULTS_DIR / "summary_metrics.json"
+    prov_path = RESULTS_DIR / "provenance.json"
+    assert summary_path.exists()
+    assert prov_path.exists()
+
+    with open(summary_path, encoding="utf-8") as f:
+        s = json.load(f)
+
+    tmy_sc = s["pvgis_tmy_scenarios"]
+    assert tmy_sc["clean"]["temp_loss_pct_of_ideal"] > 0
+    assert tmy_sc["low"]["combined_loss_pct_of_ideal"] > tmy_sc["clean"]["combined_loss_pct_of_ideal"]
+    assert tmy_sc["middle"]["combined_loss_pct_of_ideal"] > tmy_sc["low"]["combined_loss_pct_of_ideal"]
+    assert tmy_sc["high"]["combined_loss_pct_of_ideal"] > tmy_sc["middle"]["combined_loss_pct_of_ideal"]
+
+    figs = list((RESULTS_DIR / "figures").glob("*.png"))
+    assert 1 <= len(figs) <= 5

@@ -1,0 +1,9 @@
+matplotlib
+mistune
+numpy
+pandas
+pytest
+pvlib
+pymupdf
+requests
+scipy
