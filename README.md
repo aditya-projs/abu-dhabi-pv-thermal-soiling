@@ -7,8 +7,6 @@ Reproducible `pvlib` simulation code and tests for quantifying annual DC output 
 - `Code/fetch_weather.py` — Fetches and validates PVGIS TMY, ERA5, and NASA POWER hourly datasets.
 - `Code/pv_models.py` — Perez POA transposition, IAM models, Faiman (2008) / SAPM / PVsyst thermal models, PVWatts v5 DC output, and separate Low/Middle/High dust scenarios.
 - `Code/run_analysis.py` — Runs annual/monthly attribution, thermal comparisons, inter-annual checks, sensitivity sweeps, Monte Carlo uncertainty, and figure generation.
-- `Code/experiment_analyze.py` — Analyzes supervised field soiling and thermal-coefficient measurements.
-- `Code/experiment_plot.py` — Plots empirical field measurements against modeled curves.
 - `Code/test_solar_pipeline.py` — `pytest` suite verifying calibration, thermal invariants, data integrity, and output checks.
 
 ## Key Findings (PVGIS TMY Baseline & Monte Carlo)
