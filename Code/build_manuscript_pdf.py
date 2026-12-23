@@ -14,27 +14,112 @@ MD_PATH = ROOT / "Notes" / "manuscript.md"
 OUT_PDF = ROOT / "Results" / "manuscript.pdf"
 
 
-def latex_inline_to_html(expr: str) -> str:
-    """Convert inline LaTeX math into clean HTML for PyMuPDF Story rendering."""
+def _extract_brace_arg(s: str, pos: int) -> tuple[str, int] | None:
+    """Extract balanced {...} group starting at s[pos] == '{'."""
+    if pos >= len(s) or s[pos] != "{":
+        return None
+    depth = 0
+    start = pos + 1
+    i = pos
+    while i < len(s):
+        if s[i] == "{":
+            depth += 1
+        elif s[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return s[start:i], i + 1
+        i += 1
+    return None
+
+
+def _replace_cmd_1arg(s: str, cmd: str, formatter) -> str:
+    """Replace all occurrences of \\cmd{arg} using balanced braces."""
+    token = f"\\{cmd}"
+    out: list[str] = []
+    i = 0
+    while i < len(s):
+        if s.startswith(token, i):
+            after_tok = i + len(token)
+            if after_tok < len(s) and s[after_tok] == "{":
+                parsed = _extract_brace_arg(s, after_tok)
+                if parsed is not None:
+                    arg, nxt = parsed
+                    out.append(formatter(arg))
+                    i = nxt
+                    continue
+        out.append(s[i])
+        i += 1
+    return "".join(out)
+
+
+def _replace_frac(s: str, display: bool = False) -> str:
+    """Replace \\frac{num}{den} with balanced braces."""
+    token = r"\frac"
+    out: list[str] = []
+    i = 0
+    while i < len(s):
+        if s.startswith(token, i):
+            after_tok = i + len(token)
+            p1 = _extract_brace_arg(s, after_tok)
+            if p1 is not None:
+                num, mid = p1
+                p2 = _extract_brace_arg(s, mid)
+                if p2 is not None:
+                    den, nxt = p2
+                    num_h = _latex_core_to_html(num)
+                    den_h = _latex_core_to_html(den)
+                    if display:
+                        out.append(
+                            "</td>"
+                            "<td style='border:none; padding:0 3px; vertical-align:middle;'>"
+                            "<table style='border-collapse:collapse; margin:0; width:auto;'>"
+                            f"<tr><td style='border:none; border-bottom:1px solid #1a1a1a; text-align:center; padding:1px 6px;'>{num_h}</td></tr>"
+                            f"<tr><td style='border:none; text-align:center; padding:1px 6px;'>{den_h}</td></tr>"
+                            "</table>"
+                            "</td>"
+                            "<td style='border:none; vertical-align:middle; padding:0 3px;'>"
+                        )
+                    else:
+                        out.append(f"({num_h})/({den_h})")
+                    i = nxt
+                    continue
+        out.append(s[i])
+        i += 1
+    return "".join(out)
+
+
+def _latex_core_to_html(expr: str) -> str:
+    """Convert LaTeX math tokens/commands into clean HTML without outer <i>."""
     s = expr.strip()
+    # Strip sizing delimiters before other substitutions
+    for delim in [r"\Bigl", r"\Bigr", r"\bigl", r"\bigr", r"\left", r"\right"]:
+        s = s.replace(delim, "")
+
     token_map = [
         (r"\langle", "&lang;"),
         (r"\rangle", "&rang;"),
         (r"\Delta", "&Delta;"),
+        (r"\alpha", "&alpha;"),
+        (r"\beta", "&beta;"),
         (r"\gamma", "&gamma;"),
+        (r"\delta", "&delta;"),
         (r"\eta", "&eta;"),
         (r"\theta", "&theta;"),
         (r"\kappa", "&kappa;"),
         (r"\lambda", "&lambda;"),
-        (r"\sigma", "&sigma;"),
-        (r"\rho", "&rho;"),
-        (r"\tau", "&tau;"),
         (r"\mu", "&mu;"),
-        (r"\alpha", "&alpha;"),
+        (r"\pi", "&pi;"),
+        (r"\rho", "&rho;"),
+        (r"\sigma", "&sigma;"),
+        (r"\tau", "&tau;"),
+        (r"\phi", "&phi;"),
+        (r"\psi", "&psi;"),
+        (r"\omega", "&omega;"),
         (r"\approx", "&approx;"),
         (r"\sim", "&sim;"),
         (r"\le", "&le;"),
         (r"\ge", "&ge;"),
+        (r"\ne", "&ne;"),
         (r"\times", "&times;"),
         (r"\pm", "&plusmn;"),
         (r"\in", "&isin;"),
@@ -54,21 +139,86 @@ def latex_inline_to_html(expr: str) -> str:
     ]
     for k, v in token_map:
         s = s.replace(k, v)
-    s = re.sub(r"\\text\{([^\}]+)\}", r"\1", s)
-    s = re.sub(r"\\mathrm\{([^\}]+)\}", r"\1", s)
-    s = re.sub(r"\\mathbf\{([^\}]+)\}", r"<b>\1</b>", s)
-    s = re.sub(r"\\frac\{([^\}]+)\}\{([^\}]+)\}", r"(\1)/(\2)", s)
-    s = re.sub(r"\^\{([^\}]+)\}", r"<sup>\1</sup>", s)
+
+    # Balanced-brace commands (inside-out / recursive)
+    s = _replace_cmd_1arg(s, "text", lambda a: f"</i><span style='font-style:normal;'>{_latex_core_to_html(a)}</span><i>")
+    s = _replace_cmd_1arg(s, "mathrm", lambda a: f"</i><span style='font-style:normal;'>{_latex_core_to_html(a)}</span><i>")
+    s = _replace_cmd_1arg(s, "mathbf", lambda a: f"<b>{_latex_core_to_html(a)}</b>")
+    s = _replace_cmd_1arg(s, "sqrt", lambda a: f"&radic;({_latex_core_to_html(a)})")
+    s = _replace_frac(s, display=False)
+
+    # Balanced superscripts and subscripts
+    while "^{" in s:
+        idx = s.find("^{")
+        parsed = _extract_brace_arg(s, idx + 1)
+        if parsed is None:
+            break
+        arg, nxt = parsed
+        s = s[:idx] + f"<sup>{_latex_core_to_html(arg)}</sup>" + s[nxt:]
+    while "_{" in s:
+        idx = s.find("_{")
+        parsed = _extract_brace_arg(s, idx + 1)
+        if parsed is None:
+            break
+        arg, nxt = parsed
+        s = s[:idx] + f"<sub>{_latex_core_to_html(arg)}</sub>" + s[nxt:]
+
     s = re.sub(r"\^([A-Za-z0-9\-\+]+)", r"<sup>\1</sup>", s)
-    s = re.sub(r"_\{([^\}]+)\}", r"<sub>\1</sub>", s)
     s = re.sub(r"_([A-Za-z0-9]+)", r"<sub>\1</sub>", s)
-    return f"<i>{s}</i>"
+    s = s.replace("<i></i>", "")
+    return s
+
+
+def latex_inline_to_html(expr: str) -> str:
+    """Convert inline LaTeX math into clean HTML for PyMuPDF Story rendering."""
+    return f"<i>{_latex_core_to_html(expr)}</i>"
 
 
 def replace_display_math(raw: str) -> str:
-    """Convert $$...$$ blocks into centered HTML equations."""
+    """Convert $$...$$ blocks into centered HTML equations (with stacked fractions)."""
     def _sub(m: re.Match) -> str:
-        inner = latex_inline_to_html(m.group(1))
+        expr = m.group(1).strip()
+        if r"\frac" in expr:
+            frac_slots: list[str] = []
+            s = expr
+            out: list[str] = []
+            i = 0
+            while i < len(s):
+                if s.startswith(r"\frac", i):
+                    p1 = _extract_brace_arg(s, i + len(r"\frac"))
+                    if p1 is not None:
+                        num, mid = p1
+                        p2 = _extract_brace_arg(s, mid)
+                        if p2 is not None:
+                            den, nxt = p2
+                            num_h = _latex_core_to_html(num)
+                            den_h = _latex_core_to_html(den)
+                            slot = (
+                                "</i></td>"
+                                "<td style='border:none; padding:0 3px; vertical-align:middle;'>"
+                                "<table style='border-collapse:collapse; margin:0; width:auto;'>"
+                                f"<tr><td style='border:none; border-bottom:1px solid #1a1a1a; text-align:center; padding:1px 6px;'><i>{num_h}</i></td></tr>"
+                                f"<tr><td style='border:none; text-align:center; padding:1px 6px;'><i>{den_h}</i></td></tr>"
+                                "</table>"
+                                "</td>"
+                                "<td style='border:none; vertical-align:middle; padding:0 3px;'><i>"
+                            )
+                            idx = len(frac_slots)
+                            frac_slots.append(slot)
+                            out.append(f"@@DFRAC{idx}@@")
+                            i = nxt
+                            continue
+                out.append(s[i])
+                i += 1
+            converted = _latex_core_to_html("".join(out))
+            for idx, slot in enumerate(frac_slots):
+                converted = converted.replace(f"@@DFRAC{idx}@@", slot)
+            return (
+                "\n<table style='margin:6px auto; border-collapse:collapse; width:auto; font-size:9.8pt;'>"
+                f"<tr><td style='border:none; vertical-align:middle; padding:0 3px;'><i>{converted}</i></td></tr>"
+                "</table>\n"
+            )
+        inner = latex_inline_to_html(expr)
         return f"\n<p style='text-align:center; font-size:9.8pt; margin:6px 0;'>{inner}</p>\n"
     return re.sub(r"\$\$(.+?)\$\$", _sub, raw, flags=re.DOTALL)
 

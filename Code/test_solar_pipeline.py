@@ -141,3 +141,23 @@ def test_generated_results_and_figures_exist() -> None:
 
     figs = list((RESULTS_DIR / "figures").glob("*.png"))
     assert 1 <= len(figs) <= 5
+
+
+def test_manuscript_pdf_no_raw_latex_and_ordered_figures() -> None:
+    """Verify compiled manuscript PDF has no raw LaTeX commands and figures are in numeric order."""
+    import re
+    import pymupdf
+
+    md_path = ROOT / "Notes" / "manuscript.md"
+    pdf_path = RESULTS_DIR / "manuscript.pdf"
+    assert md_path.exists() and pdf_path.exists()
+
+    md_text = md_path.read_text(encoding="utf-8")
+    fig_nums = [int(m) for m in re.findall(r"!\[Figure\s+(\d+):", md_text)]
+    assert fig_nums == sorted(fig_nums) and len(fig_nums) >= 5
+
+    doc = pymupdf.open(pdf_path)
+    full_text = "\n".join(page.get_text() for page in doc)
+    doc.close()
+    for bad in [r"\frac", r"\Bigl", r"\Bigr", r"\sqrt", r"\delta", r"\mathrm", r"\text{"]:
+        assert bad not in full_text, f"Raw LaTeX token {bad} found in manuscript.pdf"
