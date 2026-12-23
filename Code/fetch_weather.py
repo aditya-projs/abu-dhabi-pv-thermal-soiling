@@ -39,7 +39,7 @@ def fetch_pvgis_tmy() -> tuple[pd.DataFrame, dict]:
 def fetch_pvgis_hourly_series(start_year: int = 2005, end_year: int = 2023) -> dict:
     """
     Attempt to retrieve PVGIS-SARAH3 + ERA5 hourly series (seriescalc) for 2005-2023.
-    If the JRC PVGIS API is unavailable (e.g., maintenance notice), record UNVERIFIED status cleanly.
+    If the JRC PVGIS API is unavailable (e.g., maintenance notice), record UNAVAILABLE status cleanly.
     """
     import requests
 
@@ -64,7 +64,7 @@ def fetch_pvgis_hourly_series(start_year: int = 2005, end_year: int = 2023) -> d
         if "temporarily unavailable until 4 january" in text_head:
             reason = "PVGIS API maintenance: 'This service is temporarily unavailable until 4 January.'"
         return {
-            "status": "UNVERIFIED",
+            "status": "UNAVAILABLE",
             "reason": reason,
             "endpoint": "https://re.jrc.ec.europa.eu/api/v5_3/seriescalc",
             "requested_years": f"{start_year}-{end_year}",
