@@ -252,12 +252,33 @@ def main() -> None:
 
     doc = pymupdf.open(OUT_PDF)
     doc.rewrite_images(dpi_threshold=200, dpi_target=150, quality=85)
+
+    # Add clickable URI annotations for pinned GitHub repository & script URLs
+    pinned_sha = "bc971529277cbea00bae570463a71de234b52a28"
+    repo_base = f"https://github.com/aditya-projs/abu-dhabi-pv-thermal-soiling"
+    uri_targets = [
+        ("tree/" + pinned_sha, f"{repo_base}/tree/{pinned_sha}"),
+        ("experiment_analyze.py", f"{repo_base}/blob/{pinned_sha}/Code/experiment_analyze.py"),
+        ("experiment_plot.py", f"{repo_base}/blob/{pinned_sha}/Code/experiment_plot.py"),
+        ("test_solar_pipeline.py", f"{repo_base}/blob/{pinned_sha}/Code/test_solar_pipeline.py"),
+    ]
+    added_links = 0
+    for page in doc:
+        for needle, uri in uri_targets:
+            rects = page.search_for(needle)
+            for rect in rects:
+                # Avoid duplicating the exact same URI on overlapping rects
+                existing = [l.get("uri") for l in page.get_links() if l.get("from") and l.get("from").intersects(rect)]
+                if uri not in existing:
+                    page.insert_link({"kind": pymupdf.LINK_URI, "from": rect, "uri": uri})
+                    added_links += 1
+
     tmp_pdf = OUT_PDF.with_suffix(".pdf.tmp")
     doc.save(str(tmp_pdf), garbage=4, deflate=True)
     num_pages = len(doc)
     doc.close()
     tmp_pdf.replace(OUT_PDF)
-    print(f"Compiled {OUT_PDF} ({num_pages} pages, {OUT_PDF.stat().st_size} bytes)")
+    print(f"Compiled {OUT_PDF} ({num_pages} pages, {OUT_PDF.stat().st_size} bytes, {added_links} URI links)")
 
 
 if __name__ == "__main__":

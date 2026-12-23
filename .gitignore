@@ -19,6 +19,7 @@ Data/
 Notes/
 Results/*.pdf
 Results/*.json
+!Results/provenance.json
 Results/*.csv
 Results/figures/fig2_thermal_model_comparison.png
 Results/figures/fig4_monthly_loss_attribution.png
