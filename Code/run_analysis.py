@@ -40,6 +40,7 @@ FIG_DIR = RESULTS_DIR / "figures"
 LATITUDE = 24.4539
 LONGITUDE = 54.3773
 ELEVATION_M = 5.0
+PRIMARY_WIND_ALPHA = 0.143
 
 plt.rcParams.update(
     {
@@ -154,10 +155,11 @@ def make_figures(
     ax1.bar(x + w / 2, m_poa.values, width=w, color="#08519c", label="Effective POA (24° tilt + IAM)")
     ax1.set_xticks(x)
     ax1.set_xticklabels(months, rotation=35)
+    ax1.set_ylim(0, 275)
     ax1.set_ylabel("Monthly Irradiation (kWh m$^{-2}$)")
     ax1.set_title("(a) Monthly Solar Irradiation (PVGIS TMY)")
     ax1.grid(axis="y", alpha=0.25)
-    ax1.legend(frameon=False)
+    ax1.legend(frameon=False, loc="upper right", fontsize=8.0)
 
     daytime = tmy_poa["poa_effective"] > 10.0
     m_ta_day = tmy_df.loc[daytime, "temp_air"].groupby(tmy_df.loc[daytime].index.month).mean()
@@ -360,10 +362,10 @@ def make_figures(
         ax1.errorbar(1 + x_off, mn, yerr=[[lo], [hi]], fmt="none", ecolor="black", elinewidth=1.1, capsize=2.5)
 
     ax1.axvline(1.5, color="#666666", linestyle=":", linewidth=1.0)
-    ax1.text(3.5, 42.5, "Alternative product (NASA POWER)", ha="center", fontsize=7.6, color="#444444")
+    ax1.text(3.75, 44.0, "Alternative product\n(NASA POWER)", ha="center", va="center", fontsize=7.5, color="#444444")
     ax1.set_xticks(xi)
     ax1.set_xticklabels(grp_labels, fontsize=8.0)
-    ax1.set_ylim(0, 46)
+    ax1.set_ylim(0, 49)
     ax1.set_ylabel("Annual Loss (% of Ideal STC)")
     ax1.set_title("(a) Inter-Annual (ERA5+GSOD) vs. Alt-Product (NASA)")
     ax1.grid(axis="y", alpha=0.25)
