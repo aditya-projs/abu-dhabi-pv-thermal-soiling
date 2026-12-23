@@ -216,21 +216,21 @@ def main() -> None:
     <html>
     <head>
     <style>
-      body {{ font-family: Helvetica, Arial, sans-serif; font-size: 9.2pt; line-height: 1.38; color: #1a1a1a; }}
-      h1 {{ font-size: 13.8pt; color: #0b2545; border-bottom: 1.5px solid #0b2545; padding-bottom: 4px; margin-bottom: 6px; }}
-      h2 {{ font-size: 11.0pt; color: #13315c; margin-top: 11px; margin-bottom: 4px; }}
-      h3 {{ font-size: 9.7pt; color: #1d4e89; margin-top: 8px; margin-bottom: 3px; }}
+      body {{ font-family: Helvetica, Arial, sans-serif; font-size: 9.2pt; line-height: 1.38; color: #111111; }}
+      h1 {{ font-size: 13.8pt; color: #000000; border-bottom: 1.5px solid #000000; padding-bottom: 4px; margin-bottom: 6px; }}
+      h2 {{ font-size: 11.0pt; color: #000000; margin-top: 11px; margin-bottom: 4px; }}
+      h3 {{ font-size: 9.7pt; color: #111111; margin-top: 8px; margin-bottom: 3px; }}
       p {{ margin: 4px 0; }}
       ul, ol {{ margin: 4px 0 6px 18px; padding: 0; }}
       li {{ margin: 2px 0; }}
-      table {{ border-collapse: collapse; width: 100%; margin: 6px 0; font-size: 8.0pt; }}
-      th, td {{ border: 0.6px solid #bbbbbb; padding: 3.5px 5px; text-align: left; }}
-      th {{ background-color: #eef3f8; font-weight: bold; }}
+      table {{ border-collapse: collapse; width: 100%; margin: 6px 0; font-size: 8.0pt; background-color: transparent; }}
+      th, td {{ border: 0.6px solid #777777; padding: 3.5px 5px; text-align: left; background-color: transparent; color: #111111; }}
+      th {{ font-weight: bold; border-bottom: 1.2px solid #000000; }}
       img {{ max-width: 100%; height: auto; margin: 5px 0; }}
-      code {{ font-family: Courier, monospace; font-size: 8.1pt; background-color: #f4f4f4; padding: 1px 3px; }}
+      code {{ font-family: Courier, monospace; font-size: 8.1pt; background-color: transparent; color: #111111; padding: 0; }}
       sub {{ font-size: 72%; vertical-align: sub; }}
       sup {{ font-size: 72%; vertical-align: super; }}
-      blockquote {{ border-left: 2.5px solid #1d4e89; padding-left: 8px; margin: 5px 0; color: #333333; font-size: 8.7pt; }}
+      blockquote {{ border-left: 2px solid #444444; padding-left: 8px; margin: 5px 0; color: #222222; background-color: transparent; font-size: 8.7pt; }}
     </style>
     </head>
     <body>{html_body}</body>
