@@ -1,4 +1,4 @@
-# Abu Dhabi Solar Panel Efficiency: Temperature vs. Dust Soiling Simulation
+# Thermal vs. Dust-Soiling Losses in Arid Photovoltaics: A Multi-Model and Multi-Source Reanalysis Study for Abu Dhabi
 
 Reproducible `pvlib` simulation code and tests for quantifying annual DC output losses from elevated cell temperature and dust soiling on a 400 Wp open-rack monocrystalline silicon (c-Si) module (24° south-facing tilt, `pvlib.iam.physical` + Marion diffuse IAM, 2 m wind-corrected Faiman baseline, Perez POA transposition) in Abu Dhabi (24.4539° N, 54.3773° E).
 
