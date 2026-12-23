@@ -246,13 +246,23 @@ def simulate_dc_output(
     temp_ref: float = DEFAULT_TEMP_REF_C,
     temp_model: str = "faiman",
     couple_dust_thermal: bool = True,
+    dust_heat_fraction: float = 0.0,
 ) -> pd.DataFrame:
     """
     Simulate hourly DC power and isolate STC-ideal, thermal-only, dust-only, and combined outputs.
+
+    dust_heat_fraction (f in [0, 1]): fraction of dust-blocked irradiance that is absorbed in the
+    dust/glass layer and still heats the module:
+        G_therm_soiled = G_poa * (1 - (1 - f) * L_dust)
+    f = 0 gives an upper bound on dust-induced cooling; f = 1 gives T_cell_soiled == T_cell_clean.
     """
-    # Transmitted irradiance after dust attenuation
+    if not (0.0 <= dust_heat_fraction <= 1.0):
+        raise ValueError(f"dust_heat_fraction must be in [0, 1], got {dust_heat_fraction}")
+
+    # Transmitted electrical irradiance after dust attenuation
     g_eff_clean = poa_global
     g_eff_soiled = poa_global * (1.0 - soiling_loss)
+    g_therm_soiled = poa_global * (1.0 - (1.0 - dust_heat_fraction) * soiling_loss)
 
     def _calc_tcell(g_series: pd.Series) -> pd.Series:
         if temp_model == "faiman":
@@ -269,7 +279,7 @@ def simulate_dc_output(
         raise ValueError(f"Unknown temp_model: {temp_model}")
 
     t_cell_clean = _calc_tcell(g_eff_clean)
-    t_cell_soiled = _calc_tcell(g_eff_soiled) if couple_dust_thermal else t_cell_clean
+    t_cell_soiled = _calc_tcell(g_therm_soiled) if couple_dust_thermal else t_cell_clean
 
     # 1. Ideal reference (clean panel, held at T_ref = 25 C)
     p_ideal = pvlib.pvsystem.pvwatts_dc(

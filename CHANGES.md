@@ -73,3 +73,22 @@ All changes are logged with old text, new text, and reason for each review task.
 - **Old text:** High-dust NASA range stated as `10.34%–35.79%`; no parametric reset or station rain checks.
 - **New text:** Updated Sec. 2, 3.3, 4.4, 5.1, 7, and Appendix B; added `test_parametric_rain_reset_monotonicity_and_station_outputs` (10 tests passing).
 - **Reason:** Document independent rainfall validation, partial wash sensitivity, and climatological grounding of TMY rain frequency.
+
+---
+
+## Task 4 — Make the Thermal-Dust Coupling Physically Defensible (Sec. 3.2 and 4.1/4.2)
+
+### 1. `Code/pv_models.py` (`simulate_dc_output`)
+- **Old text:** Lowered thermal irradiance unconditionally by full `soiling_loss` (`g_eff_soiled = poa_global * (1 - soiling_loss)`).
+- **New text:** Added `dust_heat_fraction: float = 0.0` (`f in [0, 1]`), defining `g_therm_soiled = poa_global * (1 - (1 - f) * soiling_loss)`.
+- **Reason:** Account for absorbed dust/glass heating rather than assuming 100% reflection; `f = 0` is explicitly an upper bound on cooling feedback.
+
+### 2. `Code/run_analysis.py` & `Results/thermal_dust_coupling.csv`
+- **Old text:** Only reported `f = 0` (`-0.29%`, `-0.51%`, `-3.67%`).
+- **New text:** Swept `f = 0, 0.25, 0.5, 1.0` across Low, Middle, and High dust on PVGIS TMY: interaction shifts from `-0.29% / -0.51% / -3.67%` (`f = 0`, cooling upper bound) to `-0.16% / -0.30% / -2.72%` (`f = 1`, zero cooling feedback, multiplicative product only).
+- **Reason:** Quantify and separate physical cooling feedback from the algebraic multiplicative cross-term.
+
+### 3. `Notes/manuscript.md` & `Code/test_solar_pipeline.py`
+- **Old text:** Stated negative interaction without `f` parameter or upper-bound qualification.
+- **New text:** Added `G_therm,soiled` equation in Sec. 3.2, `f = 0..1` sensitivity table in Sec. 4.2, and `f = 0` / `0.5` / `1.0` assertions in `test_dust_thermal_coupling_sign` (10/10 passing).
+- **Reason:** Physically defensible thermal-dust coupling model and verification.

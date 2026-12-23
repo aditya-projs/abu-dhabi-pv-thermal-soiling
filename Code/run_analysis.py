@@ -685,6 +685,34 @@ def main() -> None:
     param_rain_df = pd.DataFrame(param_rain_rows)
     param_rain_df.to_csv(RESULTS_DIR / "rainfall_reset_parametric.csv", index=False)
 
+    # 6d. Task 4: Thermal-dust coupling heating fraction sweep (f = 0, 0.25, 0.5, 1.0)
+    coupling_rows = []
+    for f_heat in [0.0, 0.25, 0.5, 1.0]:
+        for sc in ["low", "middle", "high"]:
+            soil_c = build_soiling_loss_series(tmy_poa.index, sc)
+            sim_c = simulate_dc_output(
+                tmy_poa["poa_global"],
+                tmy_df["temp_air"],
+                tmy_df["wind_speed"],
+                soil_c,
+                temp_model="faiman",
+                dust_heat_fraction=f_heat,
+            )
+            sm_c = summarize_simulation(sim_c)
+            coupling_rows.append(
+                {
+                    "dust_heat_fraction_f": f_heat,
+                    "scenario": sc,
+                    "coupled_yield_kwh_kwp": sm_c["combined_yield_kwh_kwp"],
+                    "dust_incremental_loss_pct": sm_c["dust_incremental_loss_pct_of_ideal"],
+                    "combined_loss_pct": sm_c["combined_loss_pct_of_ideal"],
+                    "interaction_pct": sm_c["thermal_dust_interaction_pct_of_ideal"],
+                    "poa_weighted_tcell_soiled_c": sm_c["poa_weighted_tcell_soiled_c"],
+                }
+            )
+    coupling_df = pd.DataFrame(coupling_rows)
+    coupling_df.to_csv(RESULTS_DIR / "thermal_dust_coupling.csv", index=False)
+
     # 7. Parametric sensitivity (gamma_pdc, albedo, tilt, coupled vs uncoupled thermal)
     sens_cases = [
         ("gamma_pdc = -0.0025 /C (low c-Si)", dict(gamma=-0.0025, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
@@ -761,6 +789,7 @@ def main() -> None:
         "dataset_comparison": dataset_rows,
         "rainfall_sensitivity": rain_sources_rows,
         "rainfall_reset_parametric": param_rain_rows,
+        "thermal_dust_coupling": coupling_rows,
         "dataset_and_interannual_comparison": nasa_yearly_summaries,
         "sensitivity_analysis": sens_rows,
     }

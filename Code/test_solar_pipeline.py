@@ -94,6 +94,12 @@ def test_dust_thermal_coupling_sign() -> None:
 
     sim = simulate_dc_output(poa, t_air, ws, soil, couple_dust_thermal=True)
     assert (sim["temp_cell_soiled"] < sim["temp_cell_clean"]).all()
+    # f = 1 means all blocked light still heats the module -> T_cell_soiled == T_cell_clean
+    sim_f1 = simulate_dc_output(poa, t_air, ws, soil, couple_dust_thermal=True, dust_heat_fraction=1.0)
+    assert np.allclose(sim_f1["temp_cell_soiled"], sim_f1["temp_cell_clean"])
+    sim_f05 = simulate_dc_output(poa, t_air, ws, soil, couple_dust_thermal=True, dust_heat_fraction=0.5)
+    assert (sim["temp_cell_soiled"] < sim_f05["temp_cell_soiled"]).all()
+    assert (sim_f05["temp_cell_soiled"] < sim_f1["temp_cell_soiled"]).all()
     # Combined loss is slightly less severe than naive sum of (temp_loss + isothermal_dust_loss)
     e_ideal = sim["p_ideal_w"].sum()
     e_therm = sim["p_clean_thermal_w"].sum()
@@ -157,6 +163,7 @@ def test_parametric_rain_reset_monotonicity_and_station_outputs() -> None:
 
     assert (RESULTS_DIR / "rainfall_sensitivity.csv").exists()
     assert (RESULTS_DIR / "rainfall_reset_parametric.csv").exists()
+    assert (RESULTS_DIR / "thermal_dust_coupling.csv").exists()
     assert (DATA_DIR / "abudhabi_noaa_gsod_2005_2025.csv").exists()
     assert (DATA_DIR / "abudhabi_meteostat_41217_2005_2025.csv").exists()
 
