@@ -103,11 +103,13 @@ def test_dust_thermal_coupling_sign() -> None:
 
 
 def test_saved_weather_data_integrity() -> None:
-    """Verify fetched Abu Dhabi PVGIS TMY and NASA POWER files are complete and physically valid."""
+    """Verify fetched Abu Dhabi PVGIS TMY, ERA5 2005-2025, and NASA POWER files are complete and valid."""
     tmy_path = DATA_DIR / "abudhabi_pvgis_tmy.csv"
-    nasa_path = DATA_DIR / "abudhabi_nasa_power_2022_2024.csv"
+    nasa_path = DATA_DIR / "abudhabi_nasa_power_2022_2025.csv"
+    era5_path = DATA_DIR / "abudhabi_era5_2005_2025.csv"
     assert tmy_path.exists(), "PVGIS TMY CSV missing"
-    assert nasa_path.exists(), "NASA POWER CSV missing"
+    assert nasa_path.exists(), "NASA POWER 2022-2025 CSV missing"
+    assert era5_path.exists(), "ERA5 2005-2025 CSV missing"
 
     tmy = pd.read_csv(tmy_path, index_col=0, parse_dates=True)
     assert len(tmy) == 8760
@@ -118,9 +120,31 @@ def test_saved_weather_data_integrity() -> None:
     assert (tmy["temp_air"] > 0).all() and (tmy["temp_air"] < 55).all()
 
     nasa = pd.read_csv(nasa_path, index_col=0, parse_dates=True)
-    assert len(nasa) == (365 + 365 + 366) * 24  # 2022, 2023, 2024 (leap year)
+    assert len(nasa) == (365 + 365 + 366 + 365) * 24  # 2022-2025 (2024 leap year)
     assert (nasa["ghi"] >= 0).all()
     assert "PRECTOTCORR" in nasa.columns
+
+    era5 = pd.read_csv(era5_path, index_col=0, parse_dates=True)
+    assert len(era5) == 184080  # 2005-2025 inclusive
+    assert era5.isna().sum().sum() == 0
+    assert (era5["ghi"] >= 0).all()
+
+
+def test_transposition_gain_and_era5_interannual_outputs() -> None:
+    """Verify dataset comparison and ERA5 2005-2023 inter-annual CSVs exist and match physical bounds."""
+    ds_path = RESULTS_DIR / "dataset_comparison.csv"
+    e5_path = RESULTS_DIR / "era5_interannual_2005_2023.csv"
+    assert ds_path.exists() and e5_path.exists()
+
+    ds = pd.read_csv(ds_path)
+    pvgis_gain = float(ds.loc[ds["dataset"] == "PVGIS_TMY", "transposition_gain_poa_ghi"].iloc[0])
+    nasa_gains = ds.loc[ds["dataset"].str.startswith("NASA_POWER_"), "transposition_gain_poa_ghi"]
+    assert 1.07 < pvgis_gain < 1.11
+    assert (nasa_gains < pvgis_gain - 0.05).all()
+
+    e5 = pd.read_csv(e5_path)
+    assert len(e5) == 19
+    assert (e5["temp_loss_pct_of_ideal"] > 6.0).all() and (e5["temp_loss_pct_of_ideal"] < 9.0).all()
 
 
 def test_generated_results_and_figures_exist() -> None:

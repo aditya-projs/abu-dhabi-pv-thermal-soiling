@@ -30,3 +30,27 @@ All changes are logged with old text, new text, and reason for each review task.
 - **Old text:** 7 tests checking physics and file existence only.
 - **New text:** Added `test_manuscript_pdf_no_raw_latex_and_ordered_figures` (8 tests total).
 - **Reason:** Prevent regression of raw LaTeX rendering or out-of-order figures in `Results/manuscript.pdf`.
+
+---
+
+## Task 2 — Remove the Dataset Confound (Sections 2, 4.4, 5.1)
+
+### 1. `Code/fetch_weather.py` (ERA5 2005–2025, NASA POWER 2022–2025, PVGIS `seriescalc` check)
+- **Old text:** Fetched only PVGIS TMY and NASA POWER 2022–2024 (`fetch_nasa_power(2022, 2024)`).
+- **New text:** Added `fetch_pvgis_hourly_series(2005, 2023)` (detects JRC maintenance HTML until Jan 4 and records `UNVERIFIED`), `fetch_era5_openmeteo(2005, 2025)` (184,080 hourly rows via Open-Meteo), and extended `fetch_nasa_power(2022, 2025)` (35,064 rows including complete 2025).
+- **Reason:** Separate product-level diffuse-fraction differences from genuine multi-year inter-annual variability and add complete 2025 NASA POWER data.
+
+### 2. `Code/pv_models.py` & `Code/run_analysis.py` (Timestamp alignment, ERA5 inter-annual, transposition gain)
+- **Old text:** Conflated PVGIS TMY with NASA POWER 2022–2024 in Figure 5 and `dataset_and_interannual_comparison`; did not compute `POA/GHI` transposition gain or preceding-hour `-30 min` midpoint alignment for ERA5.
+- **New text:** Added `solar_time_offset_minutes` to `compute_poa_irradiance`, ran all 19 individual ERA5 years (2005–2023) to produce `Results/era5_interannual_2005_2023.csv` (mean temp loss `7.41% ± 0.16%`, range `7.18%–7.73%`; High dust `22.33%–39.35%`), generated `Results/dataset_comparison.csv` with `transposition_gain_poa_ghi` (`1.0865` PVGIS TMY, `1.0949` ERA5, `1.0000–1.0147` NASA POWER), and updated Figure 5(a) to separate ERA5 inter-annual spread from NASA POWER alternative-product runs.
+- **Reason:** Explain the `POA/GHI` gap physically via `DHI/GHI` (`33.73%` PVGIS TMY, `24.78%` ERA5 vs. `48.83%–50.54%` NASA POWER) and eliminate the dataset confound.
+
+### 3. `Notes/manuscript.md` (Abstract, Sections 2, 4.4, 5.1, 5.3, 7)
+- **Old text:** Treated NASA POWER 2022–2024 as inter-annual variability alongside PVGIS TMY; reported old 2024 GHI (`1989.22 kWh/m²`); lacked transposition-gain comparison and ground-truth search statement.
+- **New text:** Added Table 2.1 with `DHI/GHI` and `POA/GHI` across PVGIS TMY, ERA5 2005–2023, and NASA POWER 2022–2025 (updating NASA 2024 GHI to `1994.67 kWh/m²` and adding 2025 `2012.70 kWh/m²`, High dust `37.61%`); added ground-truth availability check (no open monthly/hourly pyranometer time series available; Mokhtar et al., 2010 cited for historical annual context); marked PVGIS-SARAH3 `seriescalc` 2005–2023 as `UNVERIFIED` pending JRC API reopening.
+- **Reason:** Full methodological separation of data-product vs. inter-annual climate variability and transparent reporting of unverified/unavailable sources.
+
+### 4. `Code/test_solar_pipeline.py`
+- **Old text:** Checked 2022–2024 NASA POWER only.
+- **New text:** Updated `test_saved_weather_data_integrity` for 2022–2025 NASA POWER + 2005–2025 ERA5, and added `test_transposition_gain_and_era5_interannual_outputs` (9 tests passing).
+- **Reason:** Verify new multi-year datasets and transposition-gain invariants.

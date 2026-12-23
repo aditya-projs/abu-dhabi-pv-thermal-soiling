@@ -36,7 +36,133 @@ def fetch_pvgis_tmy() -> tuple[pd.DataFrame, dict]:
     return data, meta
 
 
-def fetch_nasa_power(start_year: int = 2022, end_year: int = 2024) -> tuple[pd.DataFrame, dict]:
+def fetch_pvgis_hourly_series(start_year: int = 2005, end_year: int = 2023) -> dict:
+    """
+    Attempt to retrieve PVGIS-SARAH3 + ERA5 hourly series (seriescalc) for 2005-2023.
+    If the JRC PVGIS API is unavailable (e.g., maintenance notice), record UNVERIFIED status cleanly.
+    """
+    import requests
+
+    probe = requests.get(
+        "https://re.jrc.ec.europa.eu/api/v5_3/seriescalc",
+        params={
+            "lat": LATITUDE,
+            "lon": LONGITUDE,
+            "startyear": start_year,
+            "endyear": start_year,
+            "raddatabase": "PVGIS-SARAH3",
+            "outputformat": "json",
+            "components": 1,
+            "angle": 0,
+            "aspect": 0,
+        },
+        timeout=30,
+    )
+    text_head = probe.text[:400].lower()
+    if probe.status_code != 200 or "<html" in text_head or "temporarily unavailable" in text_head:
+        reason = "PVGIS API returned HTML maintenance page"
+        if "temporarily unavailable until 4 january" in text_head:
+            reason = "PVGIS API maintenance: 'This service is temporarily unavailable until 4 January.'"
+        return {
+            "status": "UNVERIFIED",
+            "reason": reason,
+            "endpoint": "https://re.jrc.ec.europa.eu/api/v5_3/seriescalc",
+            "requested_years": f"{start_year}-{end_year}",
+            "checked_utc": datetime.now(timezone.utc).isoformat(),
+        }
+
+    data, meta = pvlib.iotools.get_pvgis_hourly(
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        start=start_year,
+        end=end_year,
+        raddatabase="PVGIS-SARAH3",
+        components=True,
+        surface_tilt=0,
+        surface_azimuth=180,
+        outputformat="json",
+        usehorizon=True,
+        pvcalculation=False,
+        map_variables=True,
+        timeout=120,
+    )
+    out_csv = DATA_DIR / f"abudhabi_pvgis_sarah3_{start_year}_{end_year}.csv"
+    data.to_csv(out_csv)
+    with open(DATA_DIR / f"abudhabi_pvgis_sarah3_{start_year}_{end_year}_meta.json", "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+    return {
+        "status": "VERIFIED",
+        "rows": int(len(data)),
+        "path": str(out_csv),
+        "checked_utc": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def fetch_era5_openmeteo(start_year: int = 2005, end_year: int = 2025) -> tuple[pd.DataFrame, dict]:
+    """Retrieve hourly ERA5 radiation & meteorology via Open-Meteo Archive API."""
+    import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
+
+    session = requests.Session()
+    retries = Retry(total=5, backoff_factor=1.5, status_forcelist=[429, 500, 502, 503, 504])
+    session.mount("https://", HTTPAdapter(max_retries=retries))
+
+    chunks: list[pd.DataFrame] = []
+    year_ranges = []
+    cur = start_year
+    while cur <= end_year:
+        nxt = min(cur + 4, end_year)
+        year_ranges.append((cur, nxt))
+        cur = nxt + 1
+
+    meta_sample: dict = {}
+    for s_yr, e_yr in year_ranges:
+        resp = session.get(
+            "https://archive-api.open-meteo.com/v1/archive",
+            params={
+                "latitude": LATITUDE,
+                "longitude": LONGITUDE,
+                "start_date": f"{s_yr}-01-01",
+                "end_date": f"{e_yr}-12-31",
+                "hourly": (
+                    "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,"
+                    "temperature_2m,wind_speed_10m,precipitation"
+                ),
+                "models": "era5",
+                "wind_speed_unit": "ms",
+                "timezone": "UTC",
+            },
+            timeout=60,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        if not meta_sample:
+            meta_sample = {k: v for k, v in payload.items() if k != "hourly"}
+        chunk_df = pd.DataFrame(payload["hourly"])
+        chunks.append(chunk_df)
+
+    df = pd.concat(chunks, ignore_index=True).rename(
+        columns={
+            "time": "time_utc",
+            "shortwave_radiation": "ghi",
+            "direct_normal_irradiance": "dni",
+            "diffuse_radiation": "dhi",
+            "temperature_2m": "temp_air",
+            "wind_speed_10m": "wind_speed",
+            "precipitation": "precip_mm",
+        }
+    )
+    df["time_utc"] = pd.to_datetime(df["time_utc"], utc=True)
+    df = df.set_index("time_utc").sort_index()
+    out_csv = DATA_DIR / f"abudhabi_era5_{start_year}_{end_year}.csv"
+    df.to_csv(out_csv)
+    with open(DATA_DIR / f"abudhabi_era5_{start_year}_{end_year}_meta.json", "w", encoding="utf-8") as f:
+        json.dump(meta_sample, f, indent=2)
+    return df, meta_sample
+
+
+def fetch_nasa_power(start_year: int = 2022, end_year: int = 2025) -> tuple[pd.DataFrame, dict]:
     """Retrieve multi-year hourly NASA POWER meteorology including precipitation & humidity."""
     params = ["dni", "dhi", "ghi", "temp_air", "wind_speed", "PRECTOTCORR", "RH2M"]
     data, meta = pvlib.iotools.get_nasa_power(
@@ -104,17 +230,36 @@ def summarize_dataset(df: pd.DataFrame, name: str, precip_col: str | None = None
     return summary
 
 
-def main() -> None:
+def main(refresh_tmy: bool = False) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    print("Fetching PVGIS TMY for Abu Dhabi...")
-    tmy_df, tmy_meta = fetch_pvgis_tmy()
-    print(f"PVGIS TMY fetched: {len(tmy_df)} rows.")
+    tmy_csv = DATA_DIR / "abudhabi_pvgis_tmy.csv"
+    tmy_meta_path = DATA_DIR / "abudhabi_pvgis_tmy_meta.json"
+    if refresh_tmy or not tmy_csv.exists():
+        print("Fetching PVGIS TMY for Abu Dhabi...")
+        try:
+            tmy_df, tmy_meta = fetch_pvgis_tmy()
+            print(f"PVGIS TMY fetched: {len(tmy_df)} rows.")
+        except Exception as exc:
+            print(f"PVGIS TMY fetch failed ({exc}); loading cached CSV.")
+            tmy_df = pd.read_csv(tmy_csv, index_col=0, parse_dates=True)
+            tmy_meta = json.loads(tmy_meta_path.read_text(encoding="utf-8"))
+    else:
+        tmy_df = pd.read_csv(tmy_csv, index_col=0, parse_dates=True)
+        tmy_meta = json.loads(tmy_meta_path.read_text(encoding="utf-8"))
+        print(f"Loaded cached PVGIS TMY: {len(tmy_df)} rows.")
 
-    print("Fetching NASA POWER (2022-2024) for Abu Dhabi...")
-    nasa_df, nasa_meta = fetch_nasa_power(2022, 2024)
+    print("Checking PVGIS-SARAH3 + ERA5 seriescalc (2005-2023)...")
+    pvgis_series_status = fetch_pvgis_hourly_series(2005, 2023)
+    print("PVGIS seriescalc status:", pvgis_series_status["status"], pvgis_series_status.get("reason", ""))
+
+    print("Fetching ERA5 hourly (2005-2025) via Open-Meteo...")
+    era5_df, _ = fetch_era5_openmeteo(2005, 2025)
+    print(f"ERA5 fetched: {len(era5_df)} rows.")
+
+    print("Fetching NASA POWER (2022-2025) for Abu Dhabi...")
+    nasa_df, nasa_meta = fetch_nasa_power(2022, 2025)
     print(f"NASA POWER fetched: {len(nasa_df)} rows.")
 
-    # Check if PRECTOTCORR or RH2M need unit verification (NASA POWER RE hourly is mm/hr and %)
     precip_col = "PRECTOTCORR" if "PRECTOTCORR" in nasa_df.columns else None
 
     report = {
@@ -128,12 +273,24 @@ def main() -> None:
         "pvgis_tmy_summary": summarize_dataset(tmy_df, "PVGIS_TMY"),
         "pvgis_months_selected": tmy_meta.get("inputs", {}).get("meteo_data", {}),
         "pvgis_months_years": tmy_meta.get("months_selected", []),
-        "nasa_power_summary": summarize_dataset(nasa_df, "NASA_POWER_2022_2024", precip_col=precip_col),
+        "pvgis_seriescalc_2005_2023": pvgis_series_status,
+        "era5_2005_2023_summary": summarize_dataset(
+            era5_df[(era5_df.index.year >= 2005) & (era5_df.index.year <= 2023)],
+            "ERA5_2005_2023",
+            precip_col="precip_mm",
+        ),
+        "era5_by_year": {
+            str(yr): summarize_dataset(
+                era5_df[era5_df.index.year == yr], f"ERA5_{yr}", precip_col="precip_mm"
+            )
+            for yr in range(2005, 2026)
+        },
+        "nasa_power_summary": summarize_dataset(nasa_df, "NASA_POWER_2022_2025", precip_col=precip_col),
         "nasa_power_by_year": {
             str(yr): summarize_dataset(
                 nasa_df[nasa_df.index.year == yr], f"NASA_POWER_{yr}", precip_col=precip_col
             )
-            for yr in [2022, 2023, 2024]
+            for yr in [2022, 2023, 2024, 2025]
         },
     }
 
@@ -142,6 +299,7 @@ def main() -> None:
 
     print("Saved Data/weather_validation.json")
     print(json.dumps(report["pvgis_tmy_summary"], indent=2))
+    print(json.dumps(report["era5_2005_2023_summary"], indent=2))
     print(json.dumps(report["nasa_power_summary"], indent=2))
 
 

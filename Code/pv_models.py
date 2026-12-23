@@ -44,17 +44,26 @@ def compute_poa_irradiance(
     surface_tilt: float = DEFAULT_TILT_DEG,
     surface_azimuth: float = DEFAULT_AZIMUTH_DEG,
     albedo: float = DEFAULT_ALBEDO,
+    solar_time_offset_minutes: float = 0.0,
 ) -> pd.DataFrame:
     """Compute solar position and Perez plane-of-array (POA) irradiance."""
-    # PVGIS TMY timestamps are left-aligned or midpoint UTC; handle midpoint (+30 min) or exact index cleanly
+    sol_index = (
+        weather.index + pd.Timedelta(minutes=solar_time_offset_minutes)
+        if solar_time_offset_minutes != 0.0
+        else weather.index
+    )
     solpos = pvlib.solarposition.get_solarposition(
-        time=weather.index,
+        time=sol_index,
         latitude=latitude,
         longitude=longitude,
         altitude=altitude,
-        temperature=weather["temp_air"],
+        temperature=weather["temp_air"].to_numpy(),
     )
-    dni_extra = pvlib.irradiance.get_extra_radiation(weather.index)
+    solpos.index = weather.index
+    dni_extra = pd.Series(
+        pvlib.irradiance.get_extra_radiation(sol_index).to_numpy(),
+        index=weather.index,
+    )
     airmass = pvlib.atmosphere.get_relative_airmass(solpos["apparent_zenith"])
 
     poa = pvlib.irradiance.get_total_irradiance(

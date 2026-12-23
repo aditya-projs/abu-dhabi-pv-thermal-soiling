@@ -61,7 +61,17 @@ def load_pvgis_tmy() -> pd.DataFrame:
 
 
 def load_nasa_power() -> pd.DataFrame:
-    df = pd.read_csv(DATA_DIR / "abudhabi_nasa_power_2022_2024.csv", index_col=0, parse_dates=True)
+    p25 = DATA_DIR / "abudhabi_nasa_power_2022_2025.csv"
+    p24 = DATA_DIR / "abudhabi_nasa_power_2022_2024.csv"
+    path = p25 if p25.exists() else p24
+    df = pd.read_csv(path, index_col=0, parse_dates=True)
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC")
+    return df
+
+
+def load_era5() -> pd.DataFrame:
+    df = pd.read_csv(DATA_DIR / "abudhabi_era5_2005_2025.csv", index_col=0, parse_dates=True)
     if df.index.tz is None:
         df.index = df.index.tz_localize("UTC")
     return df
@@ -304,33 +314,54 @@ def make_figures(
     fig.savefig(FIG_DIR / "fig4_monthly_loss_attribution.png", dpi=300)
     plt.close(fig)
 
-    # --- Figure 5: Sensitivity & Inter-Annual Weather Comparison ---
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.0))
-    # Panel (a): Inter-annual comparison (PVGIS TMY vs NASA POWER 2022, 2023, 2024)
-    yr_labels = ["PVGIS\nTMY", "NASA\n2022", "NASA\n2023", "NASA\n2024"]
-    yr_keys = ["PVGIS_TMY", "NASA_2022", "NASA_2023", "NASA_2024"]
-    t_losses = [nasa_yearly_summaries[k]["clean"]["temp_loss_pct_of_ideal"] for k in yr_keys]
-    d_mid_losses = [nasa_yearly_summaries[k]["middle"]["dust_incremental_loss_pct_of_ideal"] for k in yr_keys]
-    d_high_losses = [nasa_yearly_summaries[k]["high"]["dust_incremental_loss_pct_of_ideal"] for k in yr_keys]
+    # --- Figure 5: Dataset Product Separation, Inter-Annual Spread & Parametric Sensitivity ---
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 4.2))
+    # Panel (a): Separate PVGIS TMY, ERA5 2005-2023 (inter-annual spread), and NASA POWER 2022-2025 (alternative product)
+    era5_df_plot = nasa_yearly_summaries["ERA5_INTERANNUAL_DF"]
+    grp_labels = ["PVGIS\nTMY", "ERA5\n(2005–2023)", "NASA\n2022", "NASA\n2023", "NASA\n2024", "NASA\n2025"]
+    nasa_keys = ["NASA_2022", "NASA_2023", "NASA_2024", "NASA_2025"]
 
-    xi = np.arange(len(yr_keys))
+    t_vals = [
+        nasa_yearly_summaries["PVGIS_TMY"]["clean"]["temp_loss_pct_of_ideal"],
+        float(era5_df_plot["temp_loss_pct_of_ideal"].mean()),
+    ] + [nasa_yearly_summaries[k]["clean"]["temp_loss_pct_of_ideal"] for k in nasa_keys]
+    m_vals = [
+        nasa_yearly_summaries["PVGIS_TMY"]["middle"]["dust_incremental_loss_pct_of_ideal"],
+        float(era5_df_plot["middle_dust_incr_pct"].mean()),
+    ] + [nasa_yearly_summaries[k]["middle"]["dust_incremental_loss_pct_of_ideal"] for k in nasa_keys]
+    h_vals = [
+        nasa_yearly_summaries["PVGIS_TMY"]["high"]["dust_incremental_loss_pct_of_ideal"],
+        float(era5_df_plot["high_dust_incr_pct"].mean()),
+    ] + [nasa_yearly_summaries[k]["high"]["dust_incremental_loss_pct_of_ideal"] for k in nasa_keys]
+
+    xi = np.arange(len(grp_labels))
     w = 0.25
-    ax1.bar(xi - w, t_losses, width=w, color="#fc8d62", label="Temperature loss")
-    ax1.bar(xi, d_mid_losses, width=w, color="#2b8cbe", label="Dust loss (Middle: 30-d)")
-    ax1.bar(xi + w, d_high_losses, width=w, color="#de2d26", label="Dust loss (High: rain-only)")
+    ax1.bar(xi - w, t_vals, width=w, color="#fc8d62", label="Temperature loss")
+    ax1.bar(xi, m_vals, width=w, color="#2b8cbe", label="Dust loss (Middle: 30-d)")
+    ax1.bar(xi + w, h_vals, width=w, color="#de2d26", label="Dust loss (High: rain-only)")
+
+    # Min-max error bars on ERA5 2005-2023 (index 1)
+    for x_off, col_name in [(-w, "temp_loss_pct_of_ideal"), (0.0, "middle_dust_incr_pct"), (w, "high_dust_incr_pct")]:
+        mn = float(era5_df_plot[col_name].mean())
+        lo = mn - float(era5_df_plot[col_name].min())
+        hi = float(era5_df_plot[col_name].max()) - mn
+        ax1.errorbar(1 + x_off, mn, yerr=[[lo], [hi]], fmt="none", ecolor="black", elinewidth=1.1, capsize=2.5)
+
+    ax1.axvline(1.5, color="#666666", linestyle=":", linewidth=1.0)
+    ax1.text(3.5, 42.5, "Alternative product (NASA POWER)", ha="center", fontsize=7.6, color="#444444")
     ax1.set_xticks(xi)
-    ax1.set_xticklabels(yr_labels)
-    ax1.set_ylim(0, 44)
+    ax1.set_xticklabels(grp_labels, fontsize=8.0)
+    ax1.set_ylim(0, 46)
     ax1.set_ylabel("Annual Loss (% of Ideal STC)")
-    ax1.set_title("(a) Inter-Annual & Dataset Sensitivity (Actual Rain in NASA)")
+    ax1.set_title("(a) Inter-Annual (ERA5) vs. Alt-Product (NASA POWER)")
     ax1.grid(axis="y", alpha=0.25)
-    ax1.legend(frameon=False, loc="upper right", fontsize=7.5)
+    ax1.legend(frameon=False, loc="upper left", fontsize=7.2)
 
     # Panel (b): Parameter sensitivity of temperature loss
     sens_plot = sens_df.copy()
     y_pos = np.arange(len(sens_plot))
     ax2.barh(y_pos, sens_plot["temp_loss_pct_of_ideal"].values, color="#4c72b0", height=0.58)
-    ax2.axvline(t_losses[0], color="#d95f02", linestyle="--", lw=1.3, label=f"Baseline ({t_losses[0]:.2f}%)")
+    ax2.axvline(t_vals[0], color="#d95f02", linestyle="--", lw=1.3, label=f"Baseline ({t_vals[0]:.2f}%)")
     pretty_labels = [
         r"$\gamma_{pdc} = -0.0025\ ^\circ\mathrm{C}^{-1}$ (low c-Si)",
         r"$\gamma_{pdc} = -0.0035\ ^\circ\mathrm{C}^{-1}$ (baseline)",
@@ -361,6 +392,7 @@ def main() -> None:
 
     tmy_df = load_pvgis_tmy()
     nasa_df = load_nasa_power()
+    era5_df = load_era5()
 
     # 1. Shah et al. (2020) power-law fit verification
     a_shah, b_shah, rmse_shah = fit_shah2020_power_law()
@@ -429,9 +461,89 @@ def main() -> None:
         m_df[col_dl] = (((m_df["clean_thermal_kwh_kwp"] - m_df[col_y]) / m_df["ideal_stc_kwh_kwp"]) * 100.0).round(2)
     m_df.to_csv(RESULTS_DIR / "monthly_breakdown.csv")
 
-    # 6. NASA POWER 2022-2024 comparison (including actual daily rain >= 5 mm reset)
+    # 6. ERA5 2005-2023 inter-annual variability (separate from NASA POWER data-product confound)
+    era5_rows = []
+    for yr in range(2005, 2024):
+        sub_e = era5_df[era5_df.index.year == yr]
+        poa_e = compute_poa_irradiance(
+            sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0
+        )
+        daily_rain_e = sub_e["precip_mm"].resample("D").sum()
+        yr_metrics = {}
+        for sc in scenarios:
+            soil_e = build_soiling_loss_series(
+                poa_e.index, sc, daily_precip_mm=daily_rain_e, rain_threshold_mm=5.0
+            )
+            sim_e = simulate_dc_output(
+                poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], soil_e, temp_model="faiman"
+            )
+            yr_metrics[sc] = summarize_simulation(sim_e)
+        ghi_e = float(sub_e["ghi"].sum() / 1000.0)
+        dni_e = float(sub_e["dni"].sum() / 1000.0)
+        dhi_e = float(sub_e["dhi"].sum() / 1000.0)
+        poa_yr = yr_metrics["clean"]["annual_poa_kwh_m2"]
+        era5_rows.append(
+            {
+                "year": yr,
+                "ghi_kwh_m2": round(ghi_e, 2),
+                "dni_kwh_m2": round(dni_e, 2),
+                "dhi_kwh_m2": round(dhi_e, 2),
+                "dhi_fraction": round(dhi_e / ghi_e, 4),
+                "poa_kwh_m2": poa_yr,
+                "transposition_gain_poa_ghi": round(poa_yr / ghi_e, 4),
+                "clean_thermal_kwh_kwp": yr_metrics["clean"]["clean_thermal_yield_kwh_kwp"],
+                "temp_loss_pct_of_ideal": yr_metrics["clean"]["temp_loss_pct_of_ideal"],
+                "low_dust_incr_pct": yr_metrics["low"]["dust_incremental_loss_pct_of_ideal"],
+                "middle_dust_incr_pct": yr_metrics["middle"]["dust_incremental_loss_pct_of_ideal"],
+                "high_dust_incr_pct": yr_metrics["high"]["dust_incremental_loss_pct_of_ideal"],
+                "high_combined_loss_pct": yr_metrics["high"]["combined_loss_pct_of_ideal"],
+                "rain_events_ge_5mm": int((daily_rain_e >= 5.0).sum()),
+                "annual_precip_mm": round(float(daily_rain_e.sum()), 2),
+            }
+        )
+    era5_interannual_df = pd.DataFrame(era5_rows)
+    era5_interannual_df.to_csv(RESULTS_DIR / "era5_interannual_2005_2023.csv", index=False)
+
+    # 6b. NASA POWER 2022-2025 alternative-product sensitivity (including complete 2025)
     nasa_yearly_summaries = {"PVGIS_TMY": tmy_summaries}
-    for yr in [2022, 2023, 2024]:
+    dataset_rows = [
+        {
+            "dataset": "PVGIS_TMY",
+            "product_role": "Primary TMY baseline (SARAH3/ERA5)",
+            "ghi_kwh_m2": round(float(tmy_df["ghi"].sum() / 1000.0), 2),
+            "dni_kwh_m2": round(float(tmy_df["dni"].sum() / 1000.0), 2),
+            "dhi_kwh_m2": round(float(tmy_df["dhi"].sum() / 1000.0), 2),
+            "dhi_fraction": round(float(tmy_df["dhi"].sum() / tmy_df["ghi"].sum()), 4),
+            "poa_kwh_m2": tmy_summaries["clean"]["annual_poa_kwh_m2"],
+            "transposition_gain_poa_ghi": round(
+                tmy_summaries["clean"]["annual_poa_kwh_m2"] / float(tmy_df["ghi"].sum() / 1000.0), 4
+            ),
+            "clean_thermal_kwh_kwp": tmy_summaries["clean"]["clean_thermal_yield_kwh_kwp"],
+            "temp_loss_pct": tmy_summaries["clean"]["temp_loss_pct_of_ideal"],
+            "middle_dust_incr_pct": tmy_summaries["middle"]["dust_incremental_loss_pct_of_ideal"],
+            "high_dust_incr_pct": tmy_summaries["high"]["dust_incremental_loss_pct_of_ideal"],
+            "rain_days_ge_5mm": 2,
+            "annual_precip_mm": np.nan,
+        },
+        {
+            "dataset": "ERA5_2005_2023_MEAN",
+            "product_role": "19-yr ERA5 inter-annual mean (Open-Meteo)",
+            "ghi_kwh_m2": round(float(era5_interannual_df["ghi_kwh_m2"].mean()), 2),
+            "dni_kwh_m2": round(float(era5_interannual_df["dni_kwh_m2"].mean()), 2),
+            "dhi_kwh_m2": round(float(era5_interannual_df["dhi_kwh_m2"].mean()), 2),
+            "dhi_fraction": round(float(era5_interannual_df["dhi_fraction"].mean()), 4),
+            "poa_kwh_m2": round(float(era5_interannual_df["poa_kwh_m2"].mean()), 2),
+            "transposition_gain_poa_ghi": round(float(era5_interannual_df["transposition_gain_poa_ghi"].mean()), 4),
+            "clean_thermal_kwh_kwp": round(float(era5_interannual_df["clean_thermal_kwh_kwp"].mean()), 2),
+            "temp_loss_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].mean()), 2),
+            "middle_dust_incr_pct": round(float(era5_interannual_df["middle_dust_incr_pct"].mean()), 2),
+            "high_dust_incr_pct": round(float(era5_interannual_df["high_dust_incr_pct"].mean()), 2),
+            "rain_days_ge_5mm": round(float(era5_interannual_df["rain_events_ge_5mm"].mean()), 2),
+            "annual_precip_mm": round(float(era5_interannual_df["annual_precip_mm"].mean()), 2),
+        },
+    ]
+
+    for yr in sorted(nasa_df.index.year.unique()):
         sub = nasa_df[nasa_df.index.year == yr]
         poa_y = compute_poa_irradiance(sub, LATITUDE, LONGITUDE, ELEVATION_M)
         daily_rain = sub["PRECTOTCORR"].resample("D").sum()
@@ -445,6 +557,31 @@ def main() -> None:
         yr_sum["rain_events_ge_5mm"] = int((daily_rain >= 5.0).sum())
         yr_sum["annual_precip_mm"] = round(float(daily_rain.sum()), 2)
         nasa_yearly_summaries[f"NASA_{yr}"] = yr_sum
+
+        ghi_n = float(sub["ghi"].sum() / 1000.0)
+        dni_n = float(sub["dni"].sum() / 1000.0)
+        dhi_n = float(sub["dhi"].sum() / 1000.0)
+        poa_n = yr_sum["clean"]["annual_poa_kwh_m2"]
+        dataset_rows.append(
+            {
+                "dataset": f"NASA_POWER_{yr}",
+                "product_role": "Alternative product sensitivity (MERRA2/SYN1DEG)",
+                "ghi_kwh_m2": round(ghi_n, 2),
+                "dni_kwh_m2": round(dni_n, 2),
+                "dhi_kwh_m2": round(dhi_n, 2),
+                "dhi_fraction": round(dhi_n / ghi_n, 4),
+                "poa_kwh_m2": poa_n,
+                "transposition_gain_poa_ghi": round(poa_n / ghi_n, 4),
+                "clean_thermal_kwh_kwp": yr_sum["clean"]["clean_thermal_yield_kwh_kwp"],
+                "temp_loss_pct": yr_sum["clean"]["temp_loss_pct_of_ideal"],
+                "middle_dust_incr_pct": yr_sum["middle"]["dust_incremental_loss_pct_of_ideal"],
+                "high_dust_incr_pct": yr_sum["high"]["dust_incremental_loss_pct_of_ideal"],
+                "rain_days_ge_5mm": yr_sum["rain_events_ge_5mm"],
+                "annual_precip_mm": yr_sum["annual_precip_mm"],
+            }
+        )
+    dataset_comp_df = pd.DataFrame(dataset_rows)
+    dataset_comp_df.to_csv(RESULTS_DIR / "dataset_comparison.csv", index=False)
 
     # 7. Parametric sensitivity (gamma_pdc, albedo, tilt, coupled vs uncoupled thermal)
     sens_cases = [
@@ -477,6 +614,27 @@ def main() -> None:
     sens_df.to_csv(RESULTS_DIR / "sensitivity_analysis.csv", index=False)
 
     # 8. Save master summary metrics JSON
+    era5_stats = {
+        "years": "2005-2023",
+        "n_years": int(len(era5_interannual_df)),
+        "ghi_mean_kwh_m2": round(float(era5_interannual_df["ghi_kwh_m2"].mean()), 2),
+        "ghi_std_kwh_m2": round(float(era5_interannual_df["ghi_kwh_m2"].std(ddof=1)), 2),
+        "poa_mean_kwh_m2": round(float(era5_interannual_df["poa_kwh_m2"].mean()), 2),
+        "transposition_gain_mean": round(float(era5_interannual_df["transposition_gain_poa_ghi"].mean()), 4),
+        "temp_loss_mean_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].mean()), 2),
+        "temp_loss_std_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].std(ddof=1)), 2),
+        "temp_loss_min_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].min()), 2),
+        "temp_loss_max_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].max()), 2),
+        "middle_dust_mean_pct": round(float(era5_interannual_df["middle_dust_incr_pct"].mean()), 2),
+        "middle_dust_min_pct": round(float(era5_interannual_df["middle_dust_incr_pct"].min()), 2),
+        "middle_dust_max_pct": round(float(era5_interannual_df["middle_dust_incr_pct"].max()), 2),
+        "high_dust_mean_pct": round(float(era5_interannual_df["high_dust_incr_pct"].mean()), 2),
+        "high_dust_std_pct": round(float(era5_interannual_df["high_dust_incr_pct"].std(ddof=1)), 2),
+        "high_dust_min_pct": round(float(era5_interannual_df["high_dust_incr_pct"].min()), 2),
+        "high_dust_max_pct": round(float(era5_interannual_df["high_dust_incr_pct"].max()), 2),
+        "rain_events_ge_5mm_mean": round(float(era5_interannual_df["rain_events_ge_5mm"].mean()), 2),
+        "rain_events_ge_5mm_median": float(era5_interannual_df["rain_events_ge_5mm"].median()),
+    }
     summary_payload = {
         "location": {"city": "Abu Dhabi, UAE", "latitude": LATITUDE, "longitude": LONGITUDE, "elevation_m": ELEVATION_M},
         "module_config": {
@@ -497,6 +655,8 @@ def main() -> None:
         },
         "pvgis_tmy_scenarios": tmy_summaries,
         "thermal_model_comparison_with_middle_dust": thermal_rows,
+        "era5_interannual_2005_2023_summary": era5_stats,
+        "dataset_comparison": dataset_rows,
         "dataset_and_interannual_comparison": nasa_yearly_summaries,
         "sensitivity_analysis": sens_rows,
     }
@@ -504,7 +664,9 @@ def main() -> None:
         json.dump(summary_payload, f, indent=2)
 
     # 9. Generate <= 5 figures
-    make_figures(tmy_df, tmy_poa, t_models, sims_tmy, nasa_yearly_summaries, thermal_comp_df, sens_df)
+    plot_summaries = dict(nasa_yearly_summaries)
+    plot_summaries["ERA5_INTERANNUAL_DF"] = era5_interannual_df
+    make_figures(tmy_df, tmy_poa, t_models, sims_tmy, plot_summaries, thermal_comp_df, sens_df)
 
     # 10. Save provenance.json matching exemplar structure
     pkg_names = ["pvlib", "requests", "pandas", "numpy", "scipy", "matplotlib", "pytest", "pymupdf", "mistune"]
