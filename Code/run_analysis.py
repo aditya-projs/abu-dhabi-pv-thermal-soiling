@@ -1311,7 +1311,7 @@ def main() -> None:
     make_figures(tmy_df, tmy_poa, t_models, sims_tmy, plot_summaries, thermal_comp_df, sens_df)
 
     # 10. Save provenance.json matching exemplar structure
-    pkg_names = ["pvlib", "requests", "pandas", "numpy", "scipy", "matplotlib", "pytest", "pymupdf", "mistune"]
+    pkg_names = ["pvlib", "requests", "pandas", "numpy", "scipy", "matplotlib", "pytest"]
     pkgs = {}
     for p in pkg_names:
         try:
