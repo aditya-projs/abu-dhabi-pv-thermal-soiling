@@ -77,6 +77,16 @@ def load_era5() -> pd.DataFrame:
     return df
 
 
+def load_station_precip() -> tuple[pd.Series, pd.Series]:
+    gsod = pd.read_csv(DATA_DIR / "abudhabi_noaa_gsod_2005_2025.csv", index_col=0, parse_dates=True)
+    if gsod.index.tz is None:
+        gsod.index = gsod.index.tz_localize("UTC")
+    met = pd.read_csv(DATA_DIR / "abudhabi_meteostat_41217_2005_2025.csv", index_col=0, parse_dates=True)
+    if met.index.tz is None:
+        met.index = met.index.tz_localize("UTC")
+    return gsod["prcp_mm"], met["prcp"]
+
+
 def summarize_simulation(df_sim: pd.DataFrame) -> dict:
     """Compute annual kWh/kWp yields and percentage reductions."""
     scale_kwp = 1000.0 / DEFAULT_PDC0_W  # convert W*h -> Wh/kWp, then /1000 -> kWh/kWp
@@ -393,6 +403,7 @@ def main() -> None:
     tmy_df = load_pvgis_tmy()
     nasa_df = load_nasa_power()
     era5_df = load_era5()
+    gsod_rain, met_rain = load_station_precip()
 
     # 1. Shah et al. (2020) power-law fit verification
     a_shah, b_shah, rmse_shah = fit_shah2020_power_law()
@@ -583,6 +594,97 @@ def main() -> None:
     dataset_comp_df = pd.DataFrame(dataset_rows)
     dataset_comp_df.to_csv(RESULTS_DIR / "dataset_comparison.csv", index=False)
 
+    # 6c. Task 3: Independent Rainfall Comparison & Parametric Rain-Reset Sensitivity
+    rain_sources_rows = []
+    era5_daily_rain = era5_df["precip_mm"].resample("D").sum()
+    for yr in [2022, 2023, 2024, 2025]:
+        sub_n = nasa_df[nasa_df.index.year == yr]
+        poa_n = compute_poa_irradiance(sub_n, LATITUDE, LONGITUDE, ELEVATION_M)
+        sub_e = era5_df[era5_df.index.year == yr]
+        poa_e = compute_poa_irradiance(
+            sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0
+        )
+        rain_map = {
+            "NASA_POWER_PRECTOTCORR": sub_n["PRECTOTCORR"].resample("D").sum(),
+            "ERA5_precip": era5_daily_rain[era5_daily_rain.index.year == yr],
+            "NOAA_GSOD_41217": gsod_rain[gsod_rain.index.year == yr],
+            "Meteostat_41217": met_rain[met_rain.index.year == yr],
+        }
+        for r_name, r_series in rain_map.items():
+            valid_r = r_series.dropna()
+            ann_mm = round(float(valid_r.sum()), 2)
+            ge5 = int((valid_r >= 5.0).sum())
+            # Evaluate on NASA POWER meteorology (directly comparable to original 10.34%-35.79% range)
+            soil_m_n = build_soiling_loss_series(poa_n.index, "middle", daily_precip_mm=valid_r, rain_threshold_mm=5.0)
+            soil_h_n = build_soiling_loss_series(poa_n.index, "high", daily_precip_mm=valid_r, rain_threshold_mm=5.0)
+            sum_m_n = summarize_simulation(simulate_dc_output(poa_n["poa_global"], sub_n["temp_air"], sub_n["wind_speed"], soil_m_n))
+            sum_h_n = summarize_simulation(simulate_dc_output(poa_n["poa_global"], sub_n["temp_air"], sub_n["wind_speed"], soil_h_n))
+            # Also evaluate on ERA5 meteorology
+            soil_m_e = build_soiling_loss_series(poa_e.index, "middle", daily_precip_mm=valid_r, rain_threshold_mm=5.0)
+            soil_h_e = build_soiling_loss_series(poa_e.index, "high", daily_precip_mm=valid_r, rain_threshold_mm=5.0)
+            sum_m_e = summarize_simulation(simulate_dc_output(poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], soil_m_e))
+            sum_h_e = summarize_simulation(simulate_dc_output(poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], soil_h_e))
+            rain_sources_rows.append(
+                {
+                    "year": yr,
+                    "rain_source": r_name,
+                    "valid_days": int(len(valid_r)),
+                    "annual_precip_mm": ann_mm,
+                    "rain_days_ge_5mm": ge5,
+                    "nasa_met_middle_dust_incr_pct": sum_m_n["dust_incremental_loss_pct_of_ideal"],
+                    "nasa_met_high_dust_incr_pct": sum_h_n["dust_incremental_loss_pct_of_ideal"],
+                    "era5_met_middle_dust_incr_pct": sum_m_e["dust_incremental_loss_pct_of_ideal"],
+                    "era5_met_high_dust_incr_pct": sum_h_e["dust_incremental_loss_pct_of_ideal"],
+                }
+            )
+    rainfall_sens_df = pd.DataFrame(rain_sources_rows)
+    rainfall_sens_df.to_csv(RESULTS_DIR / "rainfall_sensitivity.csv", index=False)
+
+    # Parametric rain-reset fraction (0.3, 0.6, 1.0), light-rain cementation, and TMY rain timing
+    param_rain_rows = []
+    # (a) PVGIS TMY High-dust under Day (35, 340) vs Climatological Jan/Mar median (15, 74)
+    for timing_label, r_days in [("TMY_baseline_d35_d340", (35, 340)), ("TMY_climatology_Jan15_Mar15", (15, 74))]:
+        for f_rst in [0.3, 0.6, 1.0]:
+            s_p = build_soiling_loss_series(
+                tmy_poa.index, "high", rain_reset_fraction=f_rst, tmy_rain_days=r_days
+            )
+            sm = summarize_simulation(simulate_dc_output(tmy_poa["poa_global"], tmy_df["temp_air"], tmy_df["wind_speed"], s_p))
+            param_rain_rows.append(
+                {
+                    "case": timing_label,
+                    "rain_reset_fraction": f_rst,
+                    "cementation_penalty_frac": 0.0,
+                    "high_dust_incr_pct": sm["dust_incremental_loss_pct_of_ideal"],
+                    "high_combined_loss_pct": sm["combined_loss_pct_of_ideal"],
+                }
+            )
+    # (b) ERA5 2023 & 2024 with NOAA GSOD airport rain: reset_fraction = 0.3, 0.6, 1.0 + cementation case
+    for yr in [2023, 2024]:
+        sub_e = era5_df[era5_df.index.year == yr]
+        poa_e = compute_poa_irradiance(sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0)
+        g_yr = gsod_rain[gsod_rain.index.year == yr].dropna()
+        for f_rst, cem in [(0.3, 0.0), (0.6, 0.0), (1.0, 0.0), (0.6, 0.005)]:
+            s_p = build_soiling_loss_series(
+                poa_e.index,
+                "high",
+                daily_precip_mm=g_yr,
+                rain_threshold_mm=5.0,
+                rain_reset_fraction=f_rst,
+                cementation_penalty_frac=cem,
+            )
+            sm = summarize_simulation(simulate_dc_output(poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], s_p))
+            param_rain_rows.append(
+                {
+                    "case": f"ERA5_{yr}_with_GSOD_rain" + ("_cementation" if cem > 0 else ""),
+                    "rain_reset_fraction": f_rst,
+                    "cementation_penalty_frac": cem,
+                    "high_dust_incr_pct": sm["dust_incremental_loss_pct_of_ideal"],
+                    "high_combined_loss_pct": sm["combined_loss_pct_of_ideal"],
+                }
+            )
+    param_rain_df = pd.DataFrame(param_rain_rows)
+    param_rain_df.to_csv(RESULTS_DIR / "rainfall_reset_parametric.csv", index=False)
+
     # 7. Parametric sensitivity (gamma_pdc, albedo, tilt, coupled vs uncoupled thermal)
     sens_cases = [
         ("gamma_pdc = -0.0025 /C (low c-Si)", dict(gamma=-0.0025, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
@@ -657,6 +759,8 @@ def main() -> None:
         "thermal_model_comparison_with_middle_dust": thermal_rows,
         "era5_interannual_2005_2023_summary": era5_stats,
         "dataset_comparison": dataset_rows,
+        "rainfall_sensitivity": rain_sources_rows,
+        "rainfall_reset_parametric": param_rain_rows,
         "dataset_and_interannual_comparison": nasa_yearly_summaries,
         "sensitivity_analysis": sens_rows,
     }

@@ -145,6 +145,12 @@ def build_soiling_loss_series(
     scenario: str,
     daily_precip_mm: pd.Series | None = None,
     rain_threshold_mm: float = 5.0,
+    rain_reset_fraction: float = 1.0,
+    light_rain_min_mm: float = 0.2,
+    cementation_penalty_frac: float = 0.0,
+    tmy_rain_days: tuple[int, ...] = (35, 340),
+    cleaning_interval_days: int | None = None,
+    soiling_rate_per_day: float = 0.0030,
     max_loss_cap: float = 0.60,
 ) -> pd.Series:
     """
@@ -152,56 +158,78 @@ def build_soiling_loss_series(
 
     Scenarios (kept strictly separate, never averaged across studies):
     - 'clean': 0.0 everywhere
-    - 'low': 15-day cleaning cycle using Shah et al. (2020) Al Ain power-law curve
-    - 'middle': 30-day cleaning cycle at 0.30%/day (IEA-PVPS Task 13, 2021, Abu Dhabi)
+    - 'low': 15-day cleaning cycle (default) using Shah et al. (2020) Al Ain power-law curve
+    - 'middle': 30-day cleaning cycle (default) at 0.30%/day (IEA-PVPS Task 13, 2021, Abu Dhabi)
     - 'high': Uncleaned (rain-only reset) at 0.30%/day (IEA-PVPS Task 13, 2021, Abu Dhabi)
+
+    Parametric extensions:
+    - rain_reset_fraction in [0, 1]: fraction of accumulated soiling removed by >= rain_threshold_mm.
+    - cementation_penalty_frac >= 0: extra fractional loss added on light-rain days in [light_rain_min_mm, rain_threshold_mm).
+    - tmy_rain_days: day-of-year indices used when daily_precip_mm is None in 'high' scenario.
     """
     if scenario == "clean":
         return pd.Series(0.0, index=index, name="soiling_loss")
 
-    # Map each timestamp to day index relative to start
     dates = pd.Series(index.normalize(), index=index)
     unique_days = dates.unique()
     n_days = len(unique_days)
 
+    precip_map: dict[pd.Timestamp, float] = {}
     rain_reset_days: set[pd.Timestamp] = set()
+    light_rain_days: set[pd.Timestamp] = set()
     if daily_precip_mm is not None:
-        # Align normalized dates
         precip_norm = daily_precip_mm.copy()
         precip_norm.index = pd.to_datetime(precip_norm.index).normalize()
         for d in unique_days:
-            if d in precip_norm.index and float(precip_norm.loc[d]) >= rain_threshold_mm:
-                rain_reset_days.add(d)
+            if d in precip_norm.index and pd.notna(precip_norm.loc[d]):
+                val = float(precip_norm.loc[d])
+                precip_map[d] = val
+                if val >= rain_threshold_mm:
+                    rain_reset_days.add(d)
+                elif light_rain_min_mm <= val < rain_threshold_mm:
+                    light_rain_days.add(d)
     elif scenario == "high":
-        # TMY has no hourly rainfall column in PVGIS JSON; follow IEA-PVPS Task 13 (2021)
-        # Abu Dhabi benchmark of 2 significant winter/spring precipitation events per year
-        # (Day 35 ~ early Feb, Day 340 ~ early Dec).
-        if n_days >= 365:
-            rain_reset_days.add(unique_days[35])
-            rain_reset_days.add(unique_days[340])
+        for d_idx in tmy_rain_days:
+            if 0 <= d_idx < n_days:
+                rain_reset_days.add(unique_days[d_idx])
 
     a_shah, b_shah, _ = fit_shah2020_power_law()
+    if cleaning_interval_days is None:
+        if scenario == "low":
+            cleaning_interval_days = 15
+        elif scenario == "middle":
+            cleaning_interval_days = 30
 
     daily_losses = {}
+    loss = 0.0
     days_since_clean = 0
     for i, d in enumerate(unique_days):
         if d in rain_reset_days:
-            days_since_clean = 0
-        elif scenario == "low" and i > 0 and (i % 15 == 0):
-            days_since_clean = 0
-        elif scenario == "middle" and i > 0 and (i % 30 == 0):
+            if rain_reset_fraction >= 1.0 - 1e-12:
+                loss = 0.0
+                days_since_clean = 0
+            else:
+                loss = loss * (1.0 - rain_reset_fraction)
+                if scenario == "low":
+                    days_since_clean = int(round((loss / a_shah) ** (1.0 / b_shah))) if loss > 0 else 0
+                else:
+                    days_since_clean = int(round(loss / soiling_rate_per_day)) if loss > 0 else 0
+        elif cleaning_interval_days is not None and i > 0 and (i % cleaning_interval_days == 0):
+            loss = 0.0
             days_since_clean = 0
         else:
             days_since_clean += 1
+            if scenario == "low":
+                loss = a_shah * (days_since_clean ** b_shah)
+            elif scenario in ("middle", "high"):
+                loss = loss + soiling_rate_per_day
+            else:
+                raise ValueError(f"Unknown scenario: {scenario}")
+            if cementation_penalty_frac > 0.0 and d in light_rain_days:
+                loss = loss + cementation_penalty_frac
 
-        if scenario == "low":
-            loss = a_shah * (days_since_clean ** b_shah) if days_since_clean > 0 else 0.0
-        elif scenario in ("middle", "high"):
-            loss = 0.0030 * days_since_clean
-        else:
-            raise ValueError(f"Unknown scenario: {scenario}")
-
-        daily_losses[d] = float(min(loss, max_loss_cap))
+        loss = float(min(max(loss, 0.0), max_loss_cap))
+        daily_losses[d] = loss
 
     hourly_loss = dates.map(daily_losses).astype(float)
     hourly_loss.name = f"soiling_loss_{scenario}"

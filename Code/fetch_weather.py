@@ -162,6 +162,49 @@ def fetch_era5_openmeteo(start_year: int = 2005, end_year: int = 2025) -> tuple[
     return df, meta_sample
 
 
+def fetch_noaa_gsod_precip(start_year: int = 2005, end_year: int = 2025) -> pd.DataFrame:
+    """Retrieve Abu Dhabi International Airport (WMO 41217099999) daily precipitation from NOAA GSOD."""
+    import requests
+
+    resp = requests.get(
+        "https://www.ncei.noaa.gov/access/services/data/v1",
+        params={
+            "dataset": "global-summary-of-the-day",
+            "stations": "41217099999",
+            "startDate": f"{start_year}-01-01",
+            "endDate": f"{end_year}-12-31",
+            "dataTypes": "PRCP,PRCP_ATTRIBUTES,FRSHTT",
+            "format": "json",
+        },
+        timeout=45,
+    )
+    resp.raise_for_status()
+    df = pd.DataFrame(resp.json())
+    df["date"] = pd.to_datetime(df["DATE"]).dt.tz_localize("UTC")
+    df["prcp_in"] = pd.to_numeric(df["PRCP"].astype(str).str.strip(), errors="coerce")
+    df["prcp_mm"] = np.where(df["prcp_in"] < 99.0, df["prcp_in"] * 25.4, np.nan)
+    df = df.set_index("date").sort_index()[["prcp_mm", "PRCP_ATTRIBUTES", "FRSHTT"]]
+    df.to_csv(DATA_DIR / f"abudhabi_noaa_gsod_{start_year}_{end_year}.csv")
+    return df
+
+
+def fetch_meteostat_daily(start_year: int = 2005, end_year: int = 2025) -> pd.DataFrame:
+    """Retrieve Abu Dhabi International Airport (WMO 41217) daily station record from Meteostat bulk."""
+    import gzip
+    import io
+    import requests
+
+    resp = requests.get("https://bulk.meteostat.net/v2/daily/41217.csv.gz", timeout=30)
+    resp.raise_for_status()
+    cols = ["date", "tavg", "tmin", "tmax", "prcp", "snow", "wdir", "wspd", "wpgt", "pres", "tsun"]
+    df = pd.read_csv(io.BytesIO(gzip.decompress(resp.content)), names=cols)
+    df["date"] = pd.to_datetime(df["date"]).dt.tz_localize("UTC")
+    df = df.set_index("date").sort_index()
+    df = df[(df.index.year >= start_year) & (df.index.year <= end_year)]
+    df.to_csv(DATA_DIR / f"abudhabi_meteostat_41217_{start_year}_{end_year}.csv")
+    return df
+
+
 def fetch_nasa_power(start_year: int = 2022, end_year: int = 2025) -> tuple[pd.DataFrame, dict]:
     """Retrieve multi-year hourly NASA POWER meteorology including precipitation & humidity."""
     params = ["dni", "dhi", "ghi", "temp_air", "wind_speed", "PRECTOTCORR", "RH2M"]
@@ -260,7 +303,25 @@ def main(refresh_tmy: bool = False) -> None:
     nasa_df, nasa_meta = fetch_nasa_power(2022, 2025)
     print(f"NASA POWER fetched: {len(nasa_df)} rows.")
 
+    print("Fetching Abu Dhabi Airport (WMO 41217) station precipitation (NOAA GSOD & Meteostat)...")
+    gsod_df = fetch_noaa_gsod_precip(2005, 2025)
+    met_df = fetch_meteostat_daily(2005, 2025)
+    print(f"NOAA GSOD rows: {len(gsod_df)}, Meteostat rows: {len(met_df)}")
+
     precip_col = "PRECTOTCORR" if "PRECTOTCORR" in nasa_df.columns else None
+
+    def _daily_rain_stats(series: pd.Series) -> dict:
+        valid = series.dropna()
+        by_yr = {}
+        for yr in sorted(valid.index.year.unique()):
+            sub = valid[valid.index.year == yr]
+            by_yr[str(yr)] = {
+                "valid_days": int(len(sub)),
+                "annual_precip_mm": round(float(sub.sum()), 2),
+                "days_ge_5mm": int((sub >= 5.0).sum()),
+                "days_ge_1mm": int((sub >= 1.0).sum()),
+            }
+        return by_yr
 
     report = {
         "fetched_utc": datetime.now(timezone.utc).isoformat(),
@@ -291,6 +352,10 @@ def main(refresh_tmy: bool = False) -> None:
                 nasa_df[nasa_df.index.year == yr], f"NASA_POWER_{yr}", precip_col=precip_col
             )
             for yr in [2022, 2023, 2024, 2025]
+        },
+        "station_precip_comparison": {
+            "noaa_gsod_41217099999": _daily_rain_stats(gsod_df["prcp_mm"]),
+            "meteostat_41217": _daily_rain_stats(met_df["prcp"]),
         },
     }
 

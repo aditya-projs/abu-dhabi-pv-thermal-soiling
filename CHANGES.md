@@ -54,3 +54,22 @@ All changes are logged with old text, new text, and reason for each review task.
 - **Old text:** Checked 2022–2024 NASA POWER only.
 - **New text:** Updated `test_saved_weather_data_integrity` for 2022–2025 NASA POWER + 2005–2025 ERA5, and added `test_transposition_gain_and_era5_interannual_outputs` (9 tests passing).
 - **Reason:** Verify new multi-year datasets and transposition-gain invariants.
+
+---
+
+## Task 3 — Verify and Fix the Rainfall Input
+
+### 1. `Code/fetch_weather.py` (Abu Dhabi International Airport WMO 41217 station precipitation)
+- **Old text:** Only NASA POWER `PRECTOTCORR` was used for daily precipitation.
+- **New text:** Added `fetch_noaa_gsod_precip(2005, 2025)` (station `41217099999`, 2005–2024 complete years mean `55.44 mm/yr`, median `41.53 mm/yr`, `2.35 days/yr >= 5 mm`, median `2.0`) and `fetch_meteostat_daily(2005, 2025)` (station `41217`), plus `ERA5` precipitation (`34.28 mm/yr`, `1.42 days/yr >= 5 mm`).
+- **Reason:** Cross-check NASA POWER's high rainfall (`158.17 mm/yr`, `324.76 mm` in 2024) against independent station and reanalysis records.
+
+### 2. `Code/pv_models.py` & `Code/run_analysis.py` (Parametric rain reset & cementation)
+- **Old text:** Binary reset (`>= 5 mm` resets `days_since_clean = 0`); TMY rain days `(35, 340)` asserted without climatological justification.
+- **New text:** Added `rain_reset_fraction` (`0.3, 0.6, 1.0`), `cementation_penalty_frac` (`+0.5%` on light rain `0.2–5.0 mm`), and `tmy_rain_days` to `build_soiling_loss_series`. Generated `Results/rainfall_sensitivity.csv` and `Results/rainfall_reset_parametric.csv`. Re-running 2024 with ERA5 (`22.10%`), NOAA GSOD (`22.06%`), and Meteostat (`22.08%`) corrects NASA POWER's `10.34%` wet outlier, shifting the 2022–2025 High-dust range from `10.34%–37.61%` to `22.06%–38.96%`. Justified 2 rain events/yr from the 20-year GSOD median (`2.0 days/yr >= 5 mm`) and compared Day `(35, 340)` (`31.40%`) against climatological Jan/Mar Days `(15, 74)` (`29.50%` at `f_reset=1.0`).
+- **Reason:** Replace the binary wash rule with a physically parametric one and isolate rainfall-dataset uncertainty.
+
+### 3. `Code/test_solar_pipeline.py` & `Notes/manuscript.md`
+- **Old text:** High-dust NASA range stated as `10.34%–35.79%`; no parametric reset or station rain checks.
+- **New text:** Updated Sec. 2, 3.3, 4.4, 5.1, 7, and Appendix B; added `test_parametric_rain_reset_monotonicity_and_station_outputs` (10 tests passing).
+- **Reason:** Document independent rainfall validation, partial wash sensitivity, and climatological grounding of TMY rain frequency.

@@ -147,6 +147,20 @@ def test_transposition_gain_and_era5_interannual_outputs() -> None:
     assert (e5["temp_loss_pct_of_ideal"] > 6.0).all() and (e5["temp_loss_pct_of_ideal"] < 9.0).all()
 
 
+def test_parametric_rain_reset_monotonicity_and_station_outputs() -> None:
+    """Lower rain_reset_fraction yields higher soiling loss; rainfall sensitivity CSVs exist."""
+    idx = pd.date_range("2023-01-01", periods=8760, freq="h", tz="UTC")
+    l_full = build_soiling_loss_series(idx, "high", rain_reset_fraction=1.0)
+    l_mid = build_soiling_loss_series(idx, "high", rain_reset_fraction=0.6)
+    l_low = build_soiling_loss_series(idx, "high", rain_reset_fraction=0.3)
+    assert l_full.mean() < l_mid.mean() < l_low.mean()
+
+    assert (RESULTS_DIR / "rainfall_sensitivity.csv").exists()
+    assert (RESULTS_DIR / "rainfall_reset_parametric.csv").exists()
+    assert (DATA_DIR / "abudhabi_noaa_gsod_2005_2025.csv").exists()
+    assert (DATA_DIR / "abudhabi_meteostat_41217_2005_2025.csv").exists()
+
+
 def test_generated_results_and_figures_exist() -> None:
     """Verify summary metrics, CSVs, provenance.json, and <= 5 figures exist and are consistent."""
     summary_path = RESULTS_DIR / "summary_metrics.json"
