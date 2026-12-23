@@ -197,6 +197,59 @@ def test_controlled_soiling_intervals_and_wind_height() -> None:
     assert np.all(np.diff(tmy_wh["temp_loss_pct"].values) > 0)
 
 
+def test_experiment_templates_and_scripts_end_to_end(tmp_path: Path) -> None:
+    """Verify header-only CSV templates exist and experiment_analyze/plot work on synthetic temp data."""
+    from experiment_analyze import fit_soiling_ratio, fit_thermal_coefficient
+    from experiment_plot import make_experiment_plot
+
+    soil_tpl = ROOT / "Code" / "experiment_templates" / "soiling_trial_template.csv"
+    therm_tpl = ROOT / "Code" / "experiment_templates" / "thermal_sweep_template.csv"
+    assert soil_tpl.exists() and therm_tpl.exists()
+    assert len(pd.read_csv(soil_tpl)) == 0
+    assert len(pd.read_csv(therm_tpl)) == 0
+
+    df_therm = pd.DataFrame(
+        {
+            "timestamp_hhmmss": ["12:00:00", "12:05:00", "12:10:00", "12:15:00", "12:20:00"],
+            "elapsed_min": [0, 5, 10, 15, 20],
+            "t_backsheet_c": [25.0, 35.0, 45.0, 55.0, 65.0],
+            "voc_v": [21.0, 20.37, 19.74, 19.11, 18.48],
+            "v_load_v": [17.0, 16.4, 15.8, 15.2, 14.6],
+            "i_load_a": [0.50, 0.50, 0.50, 0.50, 0.50],
+            "ambient_temp_c": [32.0] * 5,
+            "sky_condition_notes": ["clear"] * 5,
+        }
+    )
+    t_fit = fit_thermal_coefficient(df_therm)
+    assert -0.005 < t_fit["gamma_p_per_c"] < -0.002
+
+    days = np.array([0, 5, 10, 15, 20, 25, 30], dtype=float)
+    df_soil = pd.DataFrame(
+        {
+            "date_yyyy_mm_dd": [f"2026-01-{i+1:02d}" for i in range(len(days))],
+            "day_number": days,
+            "solar_noon_time_local": ["12:20"] * len(days),
+            "ambient_temp_c": [26.0] * len(days),
+            "wind_qualitative": ["light"] * len(days),
+            "clean_panel_v_load_v": [16.5] * len(days),
+            "clean_panel_i_load_a": [0.50] * len(days),
+            "clean_panel_t_backsheet_c": [42.0] * len(days),
+            "soiled_panel_v_load_v": 16.5 * (1.0 - 0.003 * days),
+            "soiled_panel_i_load_a": [0.50] * len(days),
+            "soiled_panel_t_backsheet_c": [42.0] * len(days),
+            "clean_panel_voc_v": [20.0] * len(days),
+            "soiled_panel_voc_v": [19.9] * len(days),
+            "rain_or_dust_notes": ["dry"] * len(days),
+        }
+    )
+    _, s_fit = fit_soiling_ratio(df_soil, gamma_p_per_c=t_fit["gamma_p_per_c"])
+    assert abs(s_fit["linear_rate_pct_per_day"] - 0.30) < 0.05
+
+    out_png = tmp_path / "exp_test.png"
+    make_experiment_plot(df_soil, df_therm, out_png)
+    assert out_png.exists() and out_png.stat().st_size > 1000
+
+
 def test_monte_carlo_uncertainty_ordering_and_bounds() -> None:
     """Verify Monte Carlo medians and 5th-95th percentiles are finite and ordered across scenarios."""
     mc = pd.read_csv(RESULTS_DIR / "monte_carlo_uncertainty.csv").set_index("metric")

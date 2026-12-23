@@ -148,3 +148,22 @@ All changes are logged with old text, new text, and reason for each review task.
 - **Old text:** Did not discuss Shah fit uncertainty, `kimber`/`hsu`, or Faiman wind-height correction.
 - **New text:** Updated Sec. 3.1, 3.3, 5.3, 7, and added Sec. 4.6; added `test_controlled_soiling_intervals_and_wind_height` (13/13 passing).
 - **Reason:** Complete empirical and methodological robustness checks for soiling and thermal modeling.
+
+---
+
+## Task 8 — Turn the Experiment Proposal into Data (Sec. 6)
+
+### 1. `Code/experiment_templates/` (Header-only CSV templates)
+- **Old text:** Protocol existed only as prose in `Notes/experiment_plan.md` and Sec. 6.
+- **New text:** Created header-only `Code/experiment_templates/soiling_trial_template.csv` and `Code/experiment_templates/thermal_sweep_template.csv` (0 data rows; zero invented data).
+- **Reason:** Provide ready-to-log field spreadsheets with explicit timestamps, voltages, currents, backsheet temperatures, and sky/rain notes.
+
+### 2. `Code/experiment_analyze.py` & `Code/experiment_plot.py`
+- **Old text:** No analysis or plotting code existed for the Grade 11 experiment.
+- **New text:** Created `experiment_analyze.py` (quadrature uncertainty propagation, temperature-normalized $SR(t)$, linear + power-law fits with 95% CIs, and least-squares $\gamma_P$ & $\beta_{V_{\mathrm{oc}}}$ regression) and `experiment_plot.py` (plots measured $1 - SR(t)$ and $P/P(25\,^\circ\text{C})$ directly against modeled curves).
+- **Reason:** Make the supervised low-voltage experiment immediately runnable once field readings are collected.
+
+### 3. `Notes/manuscript.md` & `Code/test_solar_pipeline.py`
+- **Old text:** Sec. 6 lacked scripts, templates, and a formal measurement-to-model comparison protocol; Appendix A listed 7 tests.
+- **New text:** Updated Sec. 6.1 with template/script usage and quantitative model-comparison criteria (temperature-normalizing Panel B and testing 95% CI overlap / dimensionless discrepancy); updated Appendix A manifest to 14 tests and all new Result CSVs; added `test_experiment_templates_and_scripts_end_to_end` using `tmp_path` synthetic checks (14/14 passing).
+- **Reason:** Complete reproducibility and end-to-end verification without inventing field data.
