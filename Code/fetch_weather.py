@@ -272,8 +272,12 @@ def summarize_dataset(df: pd.DataFrame, name: str, precip_col: str | None = None
         if col in df.columns
     }
 
-    # Annualized GHI in kWh/m^2/yr (each row is 1 hour in W/m^2 -> Wh/m^2)
-    n_years = n_rows / 8760.0
+    # Annualized totals in kWh/m^2/yr over full calendar years when complete (handles 366-day leap years cleanly)
+    unique_yrs = df.index.year.unique()
+    if len(unique_yrs) >= 1 and n_rows in (len(unique_yrs) * 8760, len(unique_yrs) * 8760 + sum(24 for y in unique_yrs if pd.Timestamp(int(y), 12, 31).is_leap_year)):
+        n_years = float(len(unique_yrs))
+    else:
+        n_years = n_rows / 8760.0
     annual_ghi_kwh_m2 = float(df["ghi"].sum() / 1000.0 / n_years)
     annual_dni_kwh_m2 = float(df["dni"].sum() / 1000.0 / n_years)
     annual_dhi_kwh_m2 = float(df["dhi"].sum() / 1000.0 / n_years)

@@ -91,11 +91,10 @@ def _replace_frac(s: str, display: bool = False) -> str:
 def _latex_core_to_html(expr: str) -> str:
     """Convert LaTeX math tokens/commands into clean HTML without outer <i>."""
     s = expr.strip()
-    # Strip sizing delimiters before other substitutions
-    for delim in [r"\Bigl", r"\Bigr", r"\bigl", r"\bigr", r"\left", r"\right"]:
-        s = s.replace(delim, "")
 
     token_map = [
+        (r"\leftarrow", "&larr;"),
+        (r"\rightarrow", "&rarr;"),
         (r"\langle", "&lang;"),
         (r"\rangle", "&rang;"),
         (r"\Delta", "&Delta;"),
@@ -125,6 +124,11 @@ def _latex_core_to_html(expr: str) -> str:
         (r"\in", "&isin;"),
         (r"\to", "&rarr;"),
         (r"\cdot", "&middot;"),
+        (r"\cos", "cos"),
+        (r"\sin", "sin"),
+        (r"\tan", "tan"),
+        (r"\log", "log"),
+        (r"\ln", "ln"),
         (r"\exp", "exp"),
         (r"\min", "min"),
         (r"\max", "max"),
@@ -140,10 +144,17 @@ def _latex_core_to_html(expr: str) -> str:
     for k, v in token_map:
         s = s.replace(k, v)
 
+    # Strip sizing delimiters AFTER \leftarrow / \rightarrow have been replaced
+    for delim in [r"\Bigl", r"\Bigr", r"\bigl", r"\bigr", r"\left", r"\right"]:
+        s = s.replace(delim, "")
+
     # Balanced-brace commands (inside-out / recursive)
-    s = _replace_cmd_1arg(s, "text", lambda a: f"</i><span style='font-style:normal;'>{_latex_core_to_html(a)}</span><i>")
-    s = _replace_cmd_1arg(s, "mathrm", lambda a: f"</i><span style='font-style:normal;'>{_latex_core_to_html(a)}</span><i>")
+    s = _replace_cmd_1arg(s, "text", lambda a: f"<span style='font-style:normal;'>{_latex_core_to_html(a)}</span>")
+    s = _replace_cmd_1arg(s, "mathrm", lambda a: f"<span style='font-style:normal;'>{_latex_core_to_html(a)}</span>")
     s = _replace_cmd_1arg(s, "mathbf", lambda a: f"<b>{_latex_core_to_html(a)}</b>")
+    s = _replace_cmd_1arg(s, "overline", lambda a: f"{_latex_core_to_html(a)}&#772;")
+    s = _replace_cmd_1arg(s, "bar", lambda a: f"{_latex_core_to_html(a)}&#772;")
+    s = _replace_cmd_1arg(s, "hat", lambda a: f"{_latex_core_to_html(a)}&#770;")
     s = _replace_cmd_1arg(s, "sqrt", lambda a: f"&radic;({_latex_core_to_html(a)})")
     s = _replace_frac(s, display=False)
 
@@ -163,8 +174,8 @@ def _latex_core_to_html(expr: str) -> str:
         arg, nxt = parsed
         s = s[:idx] + f"<sub>{_latex_core_to_html(arg)}</sub>" + s[nxt:]
 
-    s = re.sub(r"\^([A-Za-z0-9\-\+]+)", r"<sup>\1</sup>", s)
-    s = re.sub(r"_([A-Za-z0-9]+)", r"<sub>\1</sub>", s)
+    s = re.sub(r"\^(&[A-Za-z0-9#]+;|[A-Za-z0-9\-\+]+)", r"<sup>\1</sup>", s)
+    s = re.sub(r"_(&[A-Za-z0-9#]+;|[A-Za-z0-9]+)", r"<sub>\1</sub>", s)
     s = s.replace("<i></i>", "")
     return s
 
@@ -175,51 +186,10 @@ def latex_inline_to_html(expr: str) -> str:
 
 
 def replace_display_math(raw: str) -> str:
-    """Convert $$...$$ blocks into centered HTML equations (with stacked fractions)."""
+    """Convert $$...$$ blocks into centered HTML equations."""
     def _sub(m: re.Match) -> str:
-        expr = m.group(1).strip()
-        if r"\frac" in expr:
-            frac_slots: list[str] = []
-            s = expr
-            out: list[str] = []
-            i = 0
-            while i < len(s):
-                if s.startswith(r"\frac", i):
-                    p1 = _extract_brace_arg(s, i + len(r"\frac"))
-                    if p1 is not None:
-                        num, mid = p1
-                        p2 = _extract_brace_arg(s, mid)
-                        if p2 is not None:
-                            den, nxt = p2
-                            num_h = _latex_core_to_html(num)
-                            den_h = _latex_core_to_html(den)
-                            slot = (
-                                "</i></td>"
-                                "<td style='border:none; padding:0 3px; vertical-align:middle;'>"
-                                "<table style='border-collapse:collapse; margin:0; width:auto;'>"
-                                f"<tr><td style='border:none; border-bottom:1px solid #1a1a1a; text-align:center; padding:1px 6px;'><i>{num_h}</i></td></tr>"
-                                f"<tr><td style='border:none; text-align:center; padding:1px 6px;'><i>{den_h}</i></td></tr>"
-                                "</table>"
-                                "</td>"
-                                "<td style='border:none; vertical-align:middle; padding:0 3px;'><i>"
-                            )
-                            idx = len(frac_slots)
-                            frac_slots.append(slot)
-                            out.append(f"@@DFRAC{idx}@@")
-                            i = nxt
-                            continue
-                out.append(s[i])
-                i += 1
-            converted = _latex_core_to_html("".join(out))
-            for idx, slot in enumerate(frac_slots):
-                converted = converted.replace(f"@@DFRAC{idx}@@", slot)
-            return (
-                "\n<table style='margin:6px auto; border-collapse:collapse; width:auto; font-size:9.8pt;'>"
-                f"<tr><td style='border:none; vertical-align:middle; padding:0 3px;'><i>{converted}</i></td></tr>"
-                "</table>\n"
-            )
-        inner = latex_inline_to_html(expr)
-        return f"\n<p style='text-align:center; font-size:9.8pt; margin:6px 0;'>{inner}</p>\n"
+        inner = latex_inline_to_html(m.group(1).strip())
+        return f"\n<p style='text-align:center; font-size:9.8pt; margin:7px 0;'>{inner}</p>\n"
     return re.sub(r"\$\$(.+?)\$\$", _sub, raw, flags=re.DOTALL)
 
 
@@ -256,6 +226,8 @@ def main() -> None:
       th {{ background-color: #eef3f8; font-weight: bold; }}
       img {{ max-width: 100%; height: auto; margin: 5px 0; }}
       code {{ font-family: Courier, monospace; font-size: 8.1pt; background-color: #f4f4f4; padding: 1px 3px; }}
+      sub {{ font-size: 72%; vertical-align: sub; }}
+      sup {{ font-size: 72%; vertical-align: super; }}
       blockquote {{ border-left: 2.5px solid #1d4e89; padding-left: 8px; margin: 5px 0; color: #333333; font-size: 8.7pt; }}
     </style>
     </head>

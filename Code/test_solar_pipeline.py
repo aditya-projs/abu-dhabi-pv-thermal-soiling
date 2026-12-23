@@ -315,5 +315,7 @@ def test_manuscript_pdf_no_raw_latex_and_ordered_figures() -> None:
     doc = pymupdf.open(pdf_path)
     full_text = "\n".join(page.get_text() for page in doc)
     doc.close()
-    for bad in [r"\frac", r"\Bigl", r"\Bigr", r"\sqrt", r"\delta", r"\mathrm", r"\text{"]:
+    assert "\\" not in full_text, "Raw backslash found in manuscript.pdf"
+    assert not re.search(r"\barrow\b", full_text), "Raw 'arrow' token found in manuscript.pdf"
+    for bad in ["\\frac", "\\Bigl", "\\Bigr", "\\sqrt", "\\delta", "\\mathrm", "\\text{", "\\bar", "\\hat", "\\overline", "overline", "\\cos", "\\leftarrow", "\\rightarrow"]:
         assert bad not in full_text, f"Raw LaTeX token {bad} found in manuscript.pdf"
