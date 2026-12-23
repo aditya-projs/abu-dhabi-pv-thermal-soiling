@@ -840,6 +840,160 @@ def main() -> None:
         )
     pd.DataFrame(eng_rows).to_csv(RESULTS_DIR / "engineering_geometry_module_sweep.csv", index=False)
 
+    # 7b. Task 6: 2,000-draw Monte Carlo uncertainty & Taylor (1997) analytic propagation
+    rng = np.random.default_rng(42)
+    n_mc = 2000
+    tm_keys = ["faiman", "sapm_gp", "sapm_gg", "pvsyst"]
+    # Precompute base thermal components (T_air and solar delta-T per unit POA) for speed
+    t_air_arr = tmy_df["temp_air"].to_numpy()
+    ws_arr = tmy_df["wind_speed"].to_numpy()
+    poa_base_arr = tmy_poa["poa_global"].fillna(0.0).to_numpy()
+    day_idx_arr = np.repeat(np.arange(365), 24)
+    # Handle exactly 8760 hours
+    assert len(poa_base_arr) == 8760
+
+    # Precompute thermal delta-T / poa factor for each of the 4 models (linear in POA!)
+    import pvlib as _pvlib
+
+    dt_per_poa = {}
+    dt_per_poa["faiman"] = 1.0 / (25.0 + 6.84 * ws_arr)
+    p_gp = _pvlib.temperature.TEMPERATURE_MODEL_PARAMETERS["sapm"]["open_rack_glass_polymer"]
+    dt_per_poa["sapm_gp"] = np.exp(p_gp["a"] + p_gp["b"] * ws_arr) + p_gp["deltaT"] / 1000.0
+    p_gg = _pvlib.temperature.TEMPERATURE_MODEL_PARAMETERS["sapm"]["open_rack_glass_glass"]
+    dt_per_poa["sapm_gg"] = np.exp(p_gg["a"] + p_gg["b"] * ws_arr) + p_gg["deltaT"] / 1000.0
+    p_pv = _pvlib.temperature.TEMPERATURE_MODEL_PARAMETERS["pvsyst"]["freestanding"]
+    dt_per_poa["pvsyst"] = 0.9 * (1.0 - 0.1) / (p_pv["u_c"] + p_pv["u_v"] * ws_arr)
+
+    # Precompute Shah (2020) parameter covariance for Low-scenario Monte Carlo draws
+    from scipy.optimize import curve_fit as _cf
+
+    popt_shah, pcov_shah = _cf(
+        lambda d, a, b: a * np.power(d, b),
+        SHAH2020_DAYS,
+        SHAH2020_POWER_LOSS_FRAC,
+        p0=[0.006, 0.67],
+        bounds=([0.0, 0.1], [0.2, 2.0]),
+    )
+
+    def _fast_linear_soiling_365(rate_per_day: float, clean_interval: int | None, rain_days: tuple[int, ...], f_reset: float) -> np.ndarray:
+        daily = np.zeros(365, dtype=float)
+        loss = 0.0
+        rain_set = set(rain_days)
+        for d_i in range(365):
+            if d_i in rain_set:
+                loss = loss * (1.0 - f_reset)
+            elif clean_interval is not None and d_i > 0 and (d_i % clean_interval == 0):
+                loss = 0.0
+            else:
+                loss = min(loss + rate_per_day, 0.60)
+            daily[d_i] = loss
+        return daily[day_idx_arr]
+
+    def _fast_powerlaw_soiling_365(a_val: float, b_val: float, clean_interval: int, rain_days: tuple[int, ...], f_reset: float) -> np.ndarray:
+        daily = np.zeros(365, dtype=float)
+        loss = 0.0
+        days_c = 0
+        rain_set = set(rain_days)
+        for d_i in range(365):
+            if d_i in rain_set:
+                loss = loss * (1.0 - f_reset)
+                days_c = int(round((loss / max(a_val, 1e-9)) ** (1.0 / max(b_val, 0.1)))) if loss > 0 else 0
+            elif d_i > 0 and (d_i % clean_interval == 0):
+                loss = 0.0
+                days_c = 0
+            else:
+                days_c += 1
+                loss = min(max(a_val * (days_c ** b_val), 0.0), 0.60)
+            daily[d_i] = loss
+        return daily[day_idx_arr]
+
+    mc_records = []
+    for _ in range(n_mc):
+        tm_choice = tm_keys[int(rng.integers(0, len(tm_keys)))]
+        gamma_draw = float(rng.uniform(-0.0045, -0.0026))
+        ghi_scale = float(rng.uniform(0.95, 1.05))
+        rate_draw = float(rng.uniform(0.001, 0.005))  # 0.1 to 0.5 %/day
+        clean_low_d = int(rng.integers(10, 21))       # 10 to 20 days around 15-d
+        clean_mid_d = int(rng.integers(20, 41))       # 20 to 40 days around 30-d
+        f_reset_draw = float(rng.uniform(0.3, 1.0))
+        # Draw Shah (a, b) from fit covariance (clipped positive)
+        ab_draw = rng.multivariate_normal(popt_shah, pcov_shah)
+        a_draw = float(np.clip(ab_draw[0], 0.001, 0.05))
+        b_draw = float(np.clip(ab_draw[1], 0.2, 1.2))
+
+        poa_d = poa_base_arr * ghi_scale
+        tcell_clean = t_air_arr + poa_d * dt_per_poa[tm_choice]
+        e_ideal = poa_d.sum()
+        e_therm = (poa_d * (1.0 + gamma_draw * (tcell_clean - 25.0))).sum()
+        temp_loss_pct = (1.0 - e_therm / e_ideal) * 100.0
+
+        s_low = _fast_powerlaw_soiling_365(a_draw, b_draw, clean_low_d, (), f_reset_draw)
+        s_mid = _fast_linear_soiling_365(rate_draw, clean_mid_d, (), f_reset_draw)
+        s_high = _fast_linear_soiling_365(rate_draw, None, (35, 340), f_reset_draw)
+
+        def _comb_metrics(s_arr: np.ndarray) -> tuple[float, float]:
+            g_soiled = poa_d * (1.0 - s_arr)
+            tcell_s = t_air_arr + g_soiled * dt_per_poa[tm_choice]
+            e_comb = (g_soiled * (1.0 + gamma_draw * (tcell_s - 25.0))).sum()
+            dust_incr = ((e_therm - e_comb) / e_ideal) * 100.0
+            comb_loss = (1.0 - e_comb / e_ideal) * 100.0
+            return dust_incr, comb_loss
+
+        low_d_pct, low_c_pct = _comb_metrics(s_low)
+        mid_d_pct, mid_c_pct = _comb_metrics(s_mid)
+        high_d_pct, high_c_pct = _comb_metrics(s_high)
+
+        mc_records.append(
+            {
+                "temp_loss_pct": temp_loss_pct,
+                "low_dust_incr_pct": low_d_pct,
+                "low_combined_pct": low_c_pct,
+                "middle_dust_incr_pct": mid_d_pct,
+                "middle_combined_pct": mid_c_pct,
+                "high_dust_incr_pct": high_d_pct,
+                "high_combined_pct": high_c_pct,
+            }
+        )
+
+    mc_df = pd.DataFrame(mc_records)
+    mc_summary = {}
+    mc_rows = []
+    for col in mc_df.columns:
+        assert mc_df[col].isna().sum() == 0, f"NaN in Monte Carlo column {col}"
+        med = float(np.median(mc_df[col]))
+        p05 = float(np.percentile(mc_df[col], 5))
+        p95 = float(np.percentile(mc_df[col], 95))
+        sd = float(np.std(mc_df[col], ddof=1))
+        mc_summary[col] = {"median": round(med, 2), "p05": round(p05, 2), "p95": round(p95, 2), "std": round(sd, 2)}
+        mc_rows.append({"metric": col, **mc_summary[col]})
+    pd.DataFrame(mc_rows).to_csv(RESULTS_DIR / "monte_carlo_uncertainty.csv", index=False)
+
+    # Analytic Taylor propagation (Taylor 1997, Ch. 3) for clean thermal loss & middle dust
+    poa_w_dt = float(((t_models["temp_cell_faiman"] - 25.0) * tmy_poa["poa_global"]).sum() / tmy_poa["poa_global"].sum())
+    poa_w_dtsol = float(((t_models["temp_cell_faiman"] - tmy_df["temp_air"]) * tmy_poa["poa_global"]).sum() / tmy_poa["poa_global"].sum())
+    sigma_gamma = (0.0045 - 0.0026) / np.sqrt(12.0)
+    sigma_ghi_rel = 0.05 / np.sqrt(3.0)
+    sigma_model = float(thermal_comp_df["temp_loss_pct_of_ideal"].std(ddof=1))
+    taylor_temp_gamma_pct = poa_w_dt * sigma_gamma * 100.0
+    taylor_temp_ghi_pct = abs(DEFAULT_GAMMA_PDC) * poa_w_dtsol * sigma_ghi_rel * 100.0
+    taylor_temp_total_pct = float(np.sqrt(taylor_temp_gamma_pct**2 + taylor_temp_ghi_pct**2 + sigma_model**2))
+
+    r_mean, n_mean = 0.0030, 30.0
+    l_mid_mean_pct = 0.5 * r_mean * n_mean * 100.0
+    sigma_r = (0.005 - 0.001) / np.sqrt(12.0)
+    sigma_n = (40.0 - 20.0) / np.sqrt(12.0)
+    taylor_mid_dust_pct = float(l_mid_mean_pct * np.sqrt((sigma_r / r_mean) ** 2 + (sigma_n / n_mean) ** 2))
+
+    taylor_summary = {
+        "poa_weighted_delta_t_ref_c": round(poa_w_dt, 2),
+        "poa_weighted_delta_t_solar_c": round(poa_w_dtsol, 2),
+        "sigma_temp_from_gamma_pct": round(float(taylor_temp_gamma_pct), 2),
+        "sigma_temp_from_ghi_pct": round(float(taylor_temp_ghi_pct), 2),
+        "sigma_temp_from_model_pct": round(sigma_model, 2),
+        "taylor_sigma_temp_total_pct": round(taylor_temp_total_pct, 2),
+        "taylor_sigma_middle_dust_pct": round(taylor_mid_dust_pct, 2),
+    }
+
     # 8. Save master summary metrics JSON
     era5_stats = {
         "years": "2005-2023",
@@ -889,6 +1043,8 @@ def main() -> None:
         "thermal_dust_coupling": coupling_rows,
         "iam_comparison": iam_rows,
         "engineering_geometry_module_sweep": eng_rows,
+        "monte_carlo_uncertainty_n2000": mc_summary,
+        "taylor_analytic_error_propagation": taylor_summary,
         "dataset_and_interannual_comparison": nasa_yearly_summaries,
         "sensitivity_analysis": sens_rows,
     }

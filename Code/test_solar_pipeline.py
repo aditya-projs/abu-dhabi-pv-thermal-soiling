@@ -166,7 +166,18 @@ def test_parametric_rain_reset_monotonicity_and_station_outputs() -> None:
     assert (RESULTS_DIR / "thermal_dust_coupling.csv").exists()
     assert (RESULTS_DIR / "iam_comparison.csv").exists()
     assert (RESULTS_DIR / "engineering_geometry_module_sweep.csv").exists()
+    assert (RESULTS_DIR / "monte_carlo_uncertainty.csv").exists()
     assert (DATA_DIR / "abudhabi_noaa_gsod_2005_2025.csv").exists()
+
+
+def test_monte_carlo_uncertainty_ordering_and_bounds() -> None:
+    """Verify Monte Carlo medians and 5th-95th percentiles are finite and ordered across scenarios."""
+    mc = pd.read_csv(RESULTS_DIR / "monte_carlo_uncertainty.csv").set_index("metric")
+    assert len(mc) == 7
+    assert mc.isna().sum().sum() == 0
+    for _, row in mc.iterrows():
+        assert row["p05"] < row["median"] < row["p95"]
+    assert mc.loc["low_dust_incr_pct", "median"] < mc.loc["middle_dust_incr_pct", "median"] < mc.loc["high_dust_incr_pct", "median"]
 
 
 def test_iam_and_engineering_sweep_physics(

@@ -111,3 +111,17 @@ All changes are logged with old text, new text, and reason for each review task.
 - **Old text:** Claimed "module selection matters more than tilt" based on temperature-loss `%`; omitted IAM and system-level loss boundaries.
 - **New text:** Reframed Sec. 5.2 in absolute `kWh/kWp` (0°->25° tilt gives `+174.58 kWh/kWp`, >4× the `+39.22 kWh/kWp` PERC->HJT gain, while inside 15°–30° tilt HJT rivals fine tilt tuning); added datasheet citations (`LONGi Solar, 2021`; `JinkoSolar, 2023`; `Huasun Energy, 2023`) opened directly; explicitly stated DC specific yield excludes inverter, wiring, mismatch, degradation, and spectral losses; added `test_iam_and_engineering_sweep_physics` (11/11 passing).
 - **Reason:** Physically rigorous engineering takeaways and explicit system boundaries.
+
+---
+
+## Task 6 — Add Uncertainty to the Headline Numbers
+
+### 1. `Code/run_analysis.py` (2,000-draw Monte Carlo + Analytic Taylor Propagation)
+- **Old text:** Point-estimate headline losses only (`6.67%` thermal; `2.18%`, `3.84%`, `31.40%` incremental dust).
+- **New text:** Added 2,000-draw Monte Carlo (`seed=42`) over thermal model choice (4 models), `gamma_pdc` (`[-0.0045, -0.0026] /C`), GHI bias (`+/-5%`), soiling rate (`0.1–0.5 %/day`), cleaning interval, and rain-reset fraction (`0.3–1.0`), plus `Results/monte_carlo_uncertainty.csv` and analytic Taylor (1997) error propagation (`sigma_LT = 1.48%` vs MC SD `1.59%`; `sigma_L_mid = 1.94%` vs MC SD `1.62%`).
+- **Reason:** Attach formal medians and 5th–95th percentile intervals to every headline loss metric.
+
+### 2. `Notes/manuscript.md` & `Code/test_solar_pipeline.py`
+- **Old text:** Abstract and Results reported point estimates without uncertainty percentiles.
+- **New text:** Added Monte Carlo medians and 5th–95th percentiles to the Abstract (`temp 8.02% [5.62–10.83%]`, `Low incr 2.09% [1.51–2.65%]`, `Middle incr 3.59% [1.36–6.76%]`, `High incr 33.51% [15.52–40.60%]`) and new Section 4.5 with Taylor-propagation equations; added `test_monte_carlo_uncertainty_ordering_and_bounds` (12/12 passing).
+- **Reason:** Quantify parametric and structural uncertainty across all headline results.
