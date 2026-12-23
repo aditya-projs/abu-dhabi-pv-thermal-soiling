@@ -205,6 +205,40 @@ def fetch_meteostat_daily(start_year: int = 2005, end_year: int = 2025) -> pd.Da
     return df
 
 
+def fetch_openmeteo_air_quality(start_year: int = 2023, end_year: int = 2025) -> pd.DataFrame:
+    """Retrieve hourly CAMS PM2.5 and PM10 (ug/m3) via Open-Meteo Air Quality API."""
+    import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
+
+    session = requests.Session()
+    retries = Retry(total=5, backoff_factor=1.5, status_forcelist=[429, 500, 502, 503, 504])
+    session.mount("https://", HTTPAdapter(max_retries=retries))
+
+    chunks: list[pd.DataFrame] = []
+    for yr in range(start_year, end_year + 1):
+        resp = session.get(
+            "https://air-quality-api.open-meteo.com/v1/air-quality",
+            params={
+                "latitude": LATITUDE,
+                "longitude": LONGITUDE,
+                "start_date": f"{yr}-01-01",
+                "end_date": f"{yr}-12-31",
+                "hourly": "pm10,pm2_5",
+                "timezone": "UTC",
+            },
+            timeout=45,
+        )
+        resp.raise_for_status()
+        chunks.append(pd.DataFrame(resp.json()["hourly"]))
+
+    df = pd.concat(chunks, ignore_index=True).rename(columns={"time": "time_utc"})
+    df["time_utc"] = pd.to_datetime(df["time_utc"], utc=True)
+    df = df.set_index("time_utc").sort_index()
+    df.to_csv(DATA_DIR / f"abudhabi_air_quality_{start_year}_{end_year}.csv")
+    return df
+
+
 def fetch_nasa_power(start_year: int = 2022, end_year: int = 2025) -> tuple[pd.DataFrame, dict]:
     """Retrieve multi-year hourly NASA POWER meteorology including precipitation & humidity."""
     params = ["dni", "dhi", "ghi", "temp_air", "wind_speed", "PRECTOTCORR", "RH2M"]
@@ -308,6 +342,10 @@ def main(refresh_tmy: bool = False) -> None:
     met_df = fetch_meteostat_daily(2005, 2025)
     print(f"NOAA GSOD rows: {len(gsod_df)}, Meteostat rows: {len(met_df)}")
 
+    print("Fetching Open-Meteo CAMS PM2.5/PM10 (2023-2025)...")
+    aq_df = fetch_openmeteo_air_quality(2023, 2025)
+    print(f"Air quality rows: {len(aq_df)}, NaNs: {int(aq_df.isna().sum().sum())}")
+
     precip_col = "PRECTOTCORR" if "PRECTOTCORR" in nasa_df.columns else None
 
     def _daily_rain_stats(series: pd.Series) -> dict:
@@ -356,6 +394,12 @@ def main(refresh_tmy: bool = False) -> None:
         "station_precip_comparison": {
             "noaa_gsod_41217099999": _daily_rain_stats(gsod_df["prcp_mm"]),
             "meteostat_41217": _daily_rain_stats(met_df["prcp"]),
+        },
+        "air_quality_pm_2023_2025": {
+            "rows": int(len(aq_df)),
+            "nan_counts": {c: int(aq_df[c].isna().sum()) for c in aq_df.columns},
+            "pm2_5_mean_ug_m3": round(float(aq_df["pm2_5"].mean()), 2),
+            "pm10_mean_ug_m3": round(float(aq_df["pm10"].mean()), 2),
         },
     }
 

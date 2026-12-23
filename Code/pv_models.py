@@ -36,6 +36,55 @@ def fit_shah2020_power_law() -> tuple[float, float, float]:
     return a, b, rmse
 
 
+def fit_shah2020_power_law_with_ci() -> dict:
+    """Fit L(d) = a * d^b with parameter covariance and 95% Student-t CIs (df = 2)."""
+    from scipy.stats import t as student_t
+
+    popt, pcov = curve_fit(
+        lambda d, a, b: a * np.power(d, b),
+        SHAH2020_DAYS,
+        SHAH2020_POWER_LOSS_FRAC,
+        p0=[0.006, 0.67],
+        bounds=([0.0, 0.1], [0.2, 2.0]),
+    )
+    a, b = float(popt[0]), float(popt[1])
+    se = np.sqrt(np.diag(pcov))
+    dof = len(SHAH2020_DAYS) - 2
+    tcrit = float(student_t.ppf(0.975, df=dof))
+    pred = a * np.power(SHAH2020_DAYS, b)
+    rmse = float(np.sqrt(np.mean((pred - SHAH2020_POWER_LOSS_FRAC) ** 2)))
+
+    d15 = 15.0
+    y15 = a * (d15 ** b)
+    grad15 = np.array([d15 ** b, y15 * np.log(d15)])
+    se15 = float(np.sqrt(grad15 @ pcov @ grad15))
+
+    return {
+        "a": round(a, 6),
+        "a_se": round(float(se[0]), 6),
+        "a_ci95": [round(float(a - tcrit * se[0]), 6), round(float(a + tcrit * se[0]), 6)],
+        "b": round(b, 6),
+        "b_se": round(float(se[1]), 6),
+        "b_ci95": [round(float(b - tcrit * se[1]), 6), round(float(b + tcrit * se[1]), 6)],
+        "dof": int(dof),
+        "t_crit_95": round(tcrit, 4),
+        "rmse_frac": round(rmse, 6),
+        "day15_pred_pct": round(float(y15 * 100.0), 2),
+        "day15_se_pct": round(float(se15 * 100.0), 2),
+        "day15_ci95_pct": [round(float((y15 - tcrit * se15) * 100.0), 2), round(float((y15 + tcrit * se15) * 100.0), 2)],
+    }
+
+
+def scale_wind_speed_height(
+    wind_speed: pd.Series,
+    from_height_m: float = 10.0,
+    to_height_m: float = 2.0,
+    alpha: float = 0.143,
+) -> pd.Series:
+    """Adjust wind speed from anemometer height (10 m) to module height (2 m) via power law."""
+    return wind_speed * ((to_height_m / from_height_m) ** alpha)
+
+
 def compute_poa_irradiance(
     weather: pd.DataFrame,
     latitude: float,

@@ -167,7 +167,34 @@ def test_parametric_rain_reset_monotonicity_and_station_outputs() -> None:
     assert (RESULTS_DIR / "iam_comparison.csv").exists()
     assert (RESULTS_DIR / "engineering_geometry_module_sweep.csv").exists()
     assert (RESULTS_DIR / "monte_carlo_uncertainty.csv").exists()
+    assert (RESULTS_DIR / "soiling_interval_controlled.csv").exists()
+    assert (RESULTS_DIR / "pvlib_soiling_comparison.csv").exists()
+    assert (RESULTS_DIR / "wind_height_sensitivity.csv").exists()
     assert (DATA_DIR / "abudhabi_noaa_gsod_2005_2025.csv").exists()
+    assert (DATA_DIR / "abudhabi_air_quality_2023_2025.csv").exists()
+
+
+def test_controlled_soiling_intervals_and_wind_height() -> None:
+    """Verify controlled interval monotonicity, Shah CI bounds, and 2 m wind warming."""
+    from pv_models import fit_shah2020_power_law_with_ci, scale_wind_speed_height
+
+    ci = fit_shah2020_power_law_with_ci()
+    assert ci["dof"] == 2
+    assert ci["day15_ci95_pct"][0] < ci["day15_pred_pct"] < ci["day15_ci95_pct"][1]
+
+    ctrl = pd.read_csv(RESULTS_DIR / "soiling_interval_controlled.csv")
+    for law in ctrl["soiling_law"].unique():
+        sub = ctrl[ctrl["soiling_law"] == law].sort_values("cleaning_interval_days")
+        assert np.all(np.diff(sub["dust_incremental_loss_pct"].values) > 0)
+
+    ws10 = pd.Series([5.0, 4.0])
+    ws2 = scale_wind_speed_height(ws10, 10.0, 2.0, 0.143)
+    assert (ws2 < ws10).all()
+
+    wh = pd.read_csv(RESULTS_DIR / "wind_height_sensitivity.csv")
+    tmy_wh = wh[wh["dataset"] == "PVGIS_TMY"].sort_values("alpha")
+    assert np.all(np.diff(tmy_wh["poa_weighted_tcell_c"].values) > 0)
+    assert np.all(np.diff(tmy_wh["temp_loss_pct"].values) > 0)
 
 
 def test_monte_carlo_uncertainty_ordering_and_bounds() -> None:

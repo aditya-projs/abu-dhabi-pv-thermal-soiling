@@ -125,3 +125,26 @@ All changes are logged with old text, new text, and reason for each review task.
 - **Old text:** Abstract and Results reported point estimates without uncertainty percentiles.
 - **New text:** Added Monte Carlo medians and 5th–95th percentiles to the Abstract (`temp 8.02% [5.62–10.83%]`, `Low incr 2.09% [1.51–2.65%]`, `Middle incr 3.59% [1.36–6.76%]`, `High incr 33.51% [15.52–40.60%]`) and new Section 4.5 with Taylor-propagation equations; added `test_monte_carlo_uncertainty_ordering_and_bounds` (12/12 passing).
 - **Reason:** Quantify parametric and structural uncertainty across all headline results.
+
+---
+
+## Task 7 — Strengthen the Soiling Scenarios
+
+### 1. `Code/fetch_weather.py` (Open-Meteo CAMS PM2.5/PM10 2023–2025)
+- **Old text:** No particulate matter (`pm2_5`, `pm10`) data fetched.
+- **New text:** Added `fetch_openmeteo_air_quality(2023, 2025)` saving 26,304 hourly CAMS rows (`pm2_5` mean `38.3 ug/m3`, `pm10` mean `92.1 ug/m3`, 0 NaNs).
+- **Reason:** Enable `pvlib.soiling.hsu` comparison against our linear/power-law scenarios.
+
+### 2. `Code/pv_models.py` & `Code/run_analysis.py` (Controlled intervals, Shah CI, `pvlib.soiling`, Faiman wind height)
+- **Old text:** Low and Middle differed in both source and functional form; no parameter CI on Shah (2020); no `pvlib.soiling` comparison; 10 m wind passed unadjusted to Faiman (2008).
+- **New text:**
+  - Controlled interval sweep (`Results/soiling_interval_controlled.csv`): evaluated both power-law and linear (0.30%/d) at 7, 15, 30, and 60 days (`1.26%–5.42%` power-law vs `0.80%–7.82%` linear).
+  - Shah et al. (2020) Table 3 re-verified (`3, 5, 7, 13%` at `10, 20, 30, 90 d`) with `df = 2` Student-$t$ 95% CIs (`fit_shah2020_power_law_with_ci`: `a = 0.00782 +/- 0.00114`, `b = 0.6262 +/- 0.0355`, day-15 = `4.26% [3.28%–5.25%]`).
+  - `pvlib.soiling` benchmark (`Results/pvlib_soiling_comparison.csv`): `kimber` (`33.17%, 19.60%, 36.97%` rain-only; `2.72%–3.62%` 30-d wash) and `hsu` (`9.86%–12.38%` using CAMS PM).
+  - Faiman (2008) wind-height audit (`Results/wind_height_sensitivity.csv`): `scale_wind_speed_height` (`10 m -> 2 m`, `alpha = 0.143, 0.20`) raises PVGIS TMY POA-weighted `T_cell` from `44.06 C` to `45.68–46.33 C` and clean thermal loss from `6.67%` to `7.24%–7.46%`.
+- **Reason:** Isolate cleaning-interval vs functional-form effects, quantify small-sample fit uncertainty, benchmark against standard `pvlib` soiling models, and test the 10 m vs module-height wind convention.
+
+### 3. `Notes/manuscript.md` & `Code/test_solar_pipeline.py`
+- **Old text:** Did not discuss Shah fit uncertainty, `kimber`/`hsu`, or Faiman wind-height correction.
+- **New text:** Updated Sec. 3.1, 3.3, 5.3, 7, and added Sec. 4.6; added `test_controlled_soiling_intervals_and_wind_height` (13/13 passing).
+- **Reason:** Complete empirical and methodological robustness checks for soiling and thermal modeling.

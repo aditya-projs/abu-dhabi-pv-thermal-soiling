@@ -27,6 +27,8 @@ from pv_models import (
     compute_cell_temperatures,
     compute_poa_irradiance,
     fit_shah2020_power_law,
+    fit_shah2020_power_law_with_ci,
+    scale_wind_speed_height,
     simulate_dc_output,
 )
 
@@ -405,8 +407,9 @@ def main() -> None:
     era5_df = load_era5()
     gsod_rain, met_rain = load_station_precip()
 
-    # 1. Shah et al. (2020) power-law fit verification
+    # 1. Shah et al. (2020) power-law fit verification with uncertainty (df = 2)
     a_shah, b_shah, rmse_shah = fit_shah2020_power_law()
+    shah_ci = fit_shah2020_power_law_with_ci()
 
     # 2. Compute POA & cell temperatures on PVGIS TMY
     tmy_poa = compute_poa_irradiance(tmy_df, LATITUDE, LONGITUDE, ELEVATION_M)
@@ -994,6 +997,109 @@ def main() -> None:
         "taylor_sigma_middle_dust_pct": round(taylor_mid_dust_pct, 2),
     }
 
+    # 7c. Task 7(a): Controlled cleaning-interval comparison (same law across 7, 15, 30, 60 days)
+    controlled_rows = []
+    for law_key, law_label in [("low", "Power-law (Shah 2020 Al Ain fit)"), ("middle", "Linear (0.30%/day, IEA-PVPS)")]:
+        for interval_d in [7, 15, 30, 60]:
+            s_ctrl = build_soiling_loss_series(tmy_poa.index, law_key, cleaning_interval_days=interval_d)
+            sim_ctrl = simulate_dc_output(tmy_poa["poa_global"], tmy_df["temp_air"], tmy_df["wind_speed"], s_ctrl)
+            sm_ctrl = summarize_simulation(sim_ctrl)
+            controlled_rows.append(
+                {
+                    "soiling_law": law_label,
+                    "cleaning_interval_days": interval_d,
+                    "dust_isothermal_loss_pct": sm_ctrl["dust_isothermal_loss_pct_of_ideal"],
+                    "dust_incremental_loss_pct": sm_ctrl["dust_incremental_loss_pct_of_ideal"],
+                    "combined_loss_pct": sm_ctrl["combined_loss_pct_of_ideal"],
+                    "combined_yield_kwh_kwp": sm_ctrl["combined_yield_kwh_kwp"],
+                }
+            )
+    pd.DataFrame(controlled_rows).to_csv(RESULTS_DIR / "soiling_interval_controlled.csv", index=False)
+
+    # 7d. Task 7(c): pvlib.soiling.kimber and pvlib.soiling.hsu comparison (2023-2025 ERA5 + CAMS PM)
+    aq_df = pd.read_csv(DATA_DIR / "abudhabi_air_quality_2023_2025.csv", index_col=0, parse_dates=True)
+    if aq_df.index.tz is None:
+        aq_df.index = aq_df.index.tz_localize("UTC")
+
+    pvlib_soil_rows = []
+    for yr in [2023, 2024, 2025]:
+        sub_e = era5_df[era5_df.index.year == yr]
+        poa_e = compute_poa_irradiance(sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0)
+        rain_h = sub_e["precip_mm"]
+        rain_d = rain_h.resample("D").sum()
+        aq_y = aq_df[aq_df.index.year == yr]
+
+        # 1) Linear High (0.30%/d, 5 mm reset) & Linear Middle (30-d wash)
+        s_lin_high = build_soiling_loss_series(poa_e.index, "high", daily_precip_mm=rain_d, rain_threshold_mm=5.0)
+        s_lin_mid = build_soiling_loss_series(poa_e.index, "middle", daily_precip_mm=rain_d, rain_threshold_mm=5.0)
+
+        # 2) Kimber rain-only (grace=14d default, threshold=6mm, rate=0.0030, max=0.60) and Kimber 30-d wash
+        k_rain14 = _pvlib.soiling.kimber(
+            rain_d, cleaning_threshold=6.0, soiling_loss_rate=0.0030, grace_period=14, max_soiling=0.60
+        ).reindex(poa_e.index.normalize()).set_axis(poa_e.index)
+        wash_dates = [d.date() for i, d in enumerate(rain_d.index) if i > 0 and i % 30 == 0]
+        k_mid30 = _pvlib.soiling.kimber(
+            rain_d, cleaning_threshold=6.0, soiling_loss_rate=0.0030, grace_period=14, max_soiling=0.60,
+            manual_wash_dates=wash_dates
+        ).reindex(poa_e.index.normalize()).set_axis(poa_e.index)
+
+        # 3) HSU fixed-velocity model (CAMS pm2_5 & pm10 converted ug/m3 -> g/m3)
+        hsu_sr = _pvlib.soiling.hsu(
+            rainfall=rain_h,
+            cleaning_threshold=5.0,
+            surface_tilt=DEFAULT_TILT_DEG,
+            pm2_5=aq_y["pm2_5"] * 1e-6,
+            pm10=aq_y["pm10"] * 1e-6,
+            rain_accum_period=pd.Timedelta("24h"),
+        )
+        hsu_loss = (1.0 - hsu_sr).clip(0.0, 0.60)
+
+        for m_label, s_ser in [
+            ("Linear High (0.30%/d, 5 mm reset)", s_lin_high),
+            ("Kimber Rain-Only (6 mm, 14-d grace)", k_rain14),
+            ("HSU Fixed-Velocity (CAMS PM, 5 mm)", hsu_loss),
+            ("Linear Middle (30-d wash)", s_lin_mid),
+            ("Kimber Middle (30-d wash, 14-d grace)", k_mid30),
+        ]:
+            sm_p = summarize_simulation(
+                simulate_dc_output(poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], s_ser)
+            )
+            pvlib_soil_rows.append(
+                {
+                    "year": yr,
+                    "model": m_label,
+                    "mean_soiling_loss_pct": round(float(s_ser.mean() * 100.0), 2),
+                    "dust_incremental_loss_pct": sm_p["dust_incremental_loss_pct_of_ideal"],
+                    "combined_loss_pct": sm_p["combined_loss_pct_of_ideal"],
+                }
+            )
+    pd.DataFrame(pvlib_soil_rows).to_csv(RESULTS_DIR / "pvlib_soiling_comparison.csv", index=False)
+
+    # 7e. Task 7(d): Wind-height power-law correction (10 m -> 2 m) sensitivity for Faiman (2008)
+    wind_rows = []
+    sub_e23 = era5_df[era5_df.index.year == 2023]
+    poa_e23 = compute_poa_irradiance(sub_e23, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0)
+    for ds_lbl, df_w, poa_w in [("PVGIS_TMY", tmy_df, tmy_poa), ("ERA5_2023", sub_e23, poa_e23)]:
+        for alpha_lbl, alpha_val in [("Unadjusted 10 m (alpha=0)", 0.0), ("Open terrain 2 m (alpha=0.143)", 0.143), ("Rough terrain 2 m (alpha=0.20)", 0.20)]:
+            ws_adj = scale_wind_speed_height(df_w["wind_speed"], from_height_m=10.0, to_height_m=2.0, alpha=alpha_val)
+            soil_clean = build_soiling_loss_series(poa_w.index, "clean")
+            sm_w = summarize_simulation(
+                simulate_dc_output(poa_w["poa_global"], df_w["temp_air"], ws_adj, soil_clean, temp_model="faiman")
+            )
+            wind_rows.append(
+                {
+                    "dataset": ds_lbl,
+                    "wind_height_case": alpha_lbl,
+                    "alpha": alpha_val,
+                    "daytime_mean_ws_ms": round(float(ws_adj[poa_w["poa_global"] > 10.0].mean()), 2),
+                    "daytime_mean_tcell_c": sm_w["daytime_mean_tcell_clean_c"],
+                    "poa_weighted_tcell_c": sm_w["poa_weighted_tcell_clean_c"],
+                    "temp_loss_pct": sm_w["temp_loss_pct_of_ideal"],
+                    "clean_yield_kwh_kwp": sm_w["clean_thermal_yield_kwh_kwp"],
+                }
+            )
+    pd.DataFrame(wind_rows).to_csv(RESULTS_DIR / "wind_height_sensitivity.csv", index=False)
+
     # 8. Save master summary metrics JSON
     era5_stats = {
         "years": "2005-2023",
@@ -1033,6 +1139,7 @@ def main() -> None:
             "fitted_b": round(b_shah, 6),
             "rmse_frac": round(rmse_shah, 6),
             "predicted_day15_loss_pct": round(float(a_shah * (15.0 ** b_shah) * 100.0), 2),
+            **shah_ci,
         },
         "pvgis_tmy_scenarios": tmy_summaries,
         "thermal_model_comparison_with_middle_dust": thermal_rows,
@@ -1045,6 +1152,9 @@ def main() -> None:
         "engineering_geometry_module_sweep": eng_rows,
         "monte_carlo_uncertainty_n2000": mc_summary,
         "taylor_analytic_error_propagation": taylor_summary,
+        "soiling_interval_controlled": controlled_rows,
+        "pvlib_soiling_comparison": pvlib_soil_rows,
+        "wind_height_sensitivity": wind_rows,
         "dataset_and_interannual_comparison": nasa_yearly_summaries,
         "sensitivity_analysis": sens_rows,
     }
