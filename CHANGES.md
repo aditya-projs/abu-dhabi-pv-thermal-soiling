@@ -92,3 +92,22 @@ All changes are logged with old text, new text, and reason for each review task.
 - **Old text:** Stated negative interaction without `f` parameter or upper-bound qualification.
 - **New text:** Added `G_therm,soiled` equation in Sec. 3.2, `f = 0..1` sensitivity table in Sec. 4.2, and `f = 0` / `0.5` / `1.0` assertions in `test_dust_thermal_coupling_sign` (10/10 passing).
 - **Reason:** Physically defensible thermal-dust coupling model and verification.
+
+---
+
+## Task 5 — Fix the Engineering Conclusions (Sec. 5.2)
+
+### 1. `Code/pv_models.py` (`compute_poa_irradiance` IAM support)
+- **Old text:** Only computed unadjusted `poa_global` without front-glass incidence-angle reflection losses.
+- **New text:** Added `iam_model` (`"physical"` via `pvlib.iam.physical` + `marion_diffuse`, or `"ashrae"` via `pvlib.iam.ashrae` + `marion_diffuse`) computing `aoi` and `poa_effective`.
+- **Reason:** Quantify optical reflection losses (~2.51% ashrae, ~2.61% physical) that an unadjusted POA model overstates.
+
+### 2. `Code/run_analysis.py` (Commercial module classes, tilt 0–40°, azimuth 150–210°, IAM comparison)
+- **Old text:** Linear `gamma_pdc` sweep (`-0.0025` to `-0.0045 /C`) and percentage-only tilt comparison (`15` vs `30 deg`).
+- **New text:** Replaced linear `gamma` sweep with datasheet-verified module classes (`PERC -0.35%/C`, `TOPCon -0.30%/C` / `-0.29%/C`, `HJT -0.26%/C`), added `Results/iam_comparison.csv`, and added `Results/engineering_geometry_module_sweep.csv` comparing absolute `kWh/kWp` across tilts `0–40 deg` (5° steps: `1985.04` at 0° to peak `2159.62` at 25°, `+174.58 kWh/kWp`), azimuth `150–210 deg` (`2098.86–2163.04 kWh/kWp`), and module technologies (`2159.02` PERC vs `2198.24 kWh/kWp` HJT, `+39.22 kWh/kWp`).
+- **Reason:** Correct the misleading percentage-only claim so tilt vs. module selection is evaluated in absolute energy yield (`kWh/kWp`).
+
+### 3. `Notes/manuscript.md` & `Code/test_solar_pipeline.py`
+- **Old text:** Claimed "module selection matters more than tilt" based on temperature-loss `%`; omitted IAM and system-level loss boundaries.
+- **New text:** Reframed Sec. 5.2 in absolute `kWh/kWp` (0°->25° tilt gives `+174.58 kWh/kWp`, >4× the `+39.22 kWh/kWp` PERC->HJT gain, while inside 15°–30° tilt HJT rivals fine tilt tuning); added datasheet citations (`LONGi Solar, 2021`; `JinkoSolar, 2023`; `Huasun Energy, 2023`) opened directly; explicitly stated DC specific yield excludes inverter, wiring, mismatch, degradation, and spectral losses; added `test_iam_and_engineering_sweep_physics` (11/11 passing).
+- **Reason:** Physically rigorous engineering takeaways and explicit system boundaries.

@@ -164,7 +164,27 @@ def test_parametric_rain_reset_monotonicity_and_station_outputs() -> None:
     assert (RESULTS_DIR / "rainfall_sensitivity.csv").exists()
     assert (RESULTS_DIR / "rainfall_reset_parametric.csv").exists()
     assert (RESULTS_DIR / "thermal_dust_coupling.csv").exists()
+    assert (RESULTS_DIR / "iam_comparison.csv").exists()
+    assert (RESULTS_DIR / "engineering_geometry_module_sweep.csv").exists()
     assert (DATA_DIR / "abudhabi_noaa_gsod_2005_2025.csv").exists()
+
+
+def test_iam_and_engineering_sweep_physics(
+    tmy_sample: pd.DataFrame | None = None,
+) -> None:
+    """Verify IAM reduces effective POA and tilt=25 deg exceeds tilt=0 deg in absolute kWh/kWp."""
+    iam_df = pd.read_csv(RESULTS_DIR / "iam_comparison.csv")
+    none_y = float(iam_df.loc[iam_df["iam_model"] == "none", "clean_thermal_yield_kwh_kwp"].iloc[0])
+    phys_y = float(iam_df.loc[iam_df["iam_model"] == "physical", "clean_thermal_yield_kwh_kwp"].iloc[0])
+    ash_y = float(iam_df.loc[iam_df["iam_model"] == "ashrae", "clean_thermal_yield_kwh_kwp"].iloc[0])
+    assert phys_y < none_y and ash_y < none_y
+
+    eng_df = pd.read_csv(RESULTS_DIR / "engineering_geometry_module_sweep.csv")
+    tilts = eng_df[eng_df["sweep_type"] == "tilt_deg"].set_index("parameter_value")
+    assert tilts.loc[25.0, "clean_yield_iam_phys_kwh_kwp"] > tilts.loc[0.0, "clean_yield_iam_phys_kwh_kwp"] + 100.0
+    hjt_y = float(eng_df.loc[eng_df["sweep_type"].str.startswith("module_class:HJT"), "clean_yield_iam_phys_kwh_kwp"].iloc[0])
+    perc_y = float(eng_df.loc[eng_df["sweep_type"].str.startswith("module_class:PERC"), "clean_yield_iam_phys_kwh_kwp"].iloc[0])
+    assert hjt_y > perc_y
     assert (DATA_DIR / "abudhabi_meteostat_41217_2005_2025.csv").exists()
 
 

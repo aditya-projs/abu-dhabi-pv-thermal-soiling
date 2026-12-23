@@ -373,9 +373,9 @@ def make_figures(
     ax2.barh(y_pos, sens_plot["temp_loss_pct_of_ideal"].values, color="#4c72b0", height=0.58)
     ax2.axvline(t_vals[0], color="#d95f02", linestyle="--", lw=1.3, label=f"Baseline ({t_vals[0]:.2f}%)")
     pretty_labels = [
-        r"$\gamma_{pdc} = -0.0025\ ^\circ\mathrm{C}^{-1}$ (low c-Si)",
-        r"$\gamma_{pdc} = -0.0035\ ^\circ\mathrm{C}^{-1}$ (baseline)",
-        r"$\gamma_{pdc} = -0.0045\ ^\circ\mathrm{C}^{-1}$ (high c-Si)",
+        r"HJT ($\gamma = -0.26\%\ ^\circ\mathrm{C}^{-1}$, Huasun)",
+        r"TOPCon ($\gamma = -0.30\%\ ^\circ\mathrm{C}^{-1}$, N-type)",
+        r"PERC ($\gamma = -0.35\%\ ^\circ\mathrm{C}^{-1}$, baseline)",
         "Albedo = 0.20",
         "Albedo = 0.35 (bright sand)",
         "Tilt = 15°",
@@ -713,11 +713,11 @@ def main() -> None:
     coupling_df = pd.DataFrame(coupling_rows)
     coupling_df.to_csv(RESULTS_DIR / "thermal_dust_coupling.csv", index=False)
 
-    # 7. Parametric sensitivity (gamma_pdc, albedo, tilt, coupled vs uncoupled thermal)
+    # 7. Parametric sensitivity, Task 5 module classes (PERC/TOPCon/HJT), tilt/azimuth (kWh/kWp), and IAM
     sens_cases = [
-        ("gamma_pdc = -0.0025 /C (low c-Si)", dict(gamma=-0.0025, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
-        ("gamma_pdc = -0.0035 /C (baseline)", dict(gamma=DEFAULT_GAMMA_PDC, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
-        ("gamma_pdc = -0.0045 /C (high c-Si)", dict(gamma=-0.0045, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
+        ("HJT (-0.0026 /C, Huasun)", dict(gamma=-0.0026, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
+        ("TOPCon (-0.0030 /C, industry N-type)", dict(gamma=-0.0030, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
+        ("PERC (-0.0035 /C, baseline)", dict(gamma=DEFAULT_GAMMA_PDC, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
         ("Albedo = 0.20", dict(gamma=DEFAULT_GAMMA_PDC, albedo=0.20, tilt=DEFAULT_TILT_DEG)),
         ("Albedo = 0.35 (bright sand)", dict(gamma=DEFAULT_GAMMA_PDC, albedo=0.35, tilt=DEFAULT_TILT_DEG)),
         ("Tilt = 15 deg", dict(gamma=DEFAULT_GAMMA_PDC, albedo=DEFAULT_ALBEDO, tilt=15.0)),
@@ -742,6 +742,103 @@ def main() -> None:
         sens_rows.append(res_s)
     sens_df = pd.DataFrame(sens_rows)
     sens_df.to_csv(RESULTS_DIR / "sensitivity_analysis.csv", index=False)
+
+    # Task 5a: IAM effect on PVGIS TMY (physical & ashrae vs unadjusted POA)
+    iam_rows = []
+    for iam_key in [None, "physical", "ashrae"]:
+        poa_i = compute_poa_irradiance(tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, iam_model=iam_key)
+        g_col = "poa_effective" if iam_key else "poa_global"
+        soil_mid = build_soiling_loss_series(poa_i.index, "middle")
+        sim_i = simulate_dc_output(poa_i[g_col], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid, temp_model="faiman")
+        sm_i = summarize_simulation(sim_i)
+        base_clean = tmy_summaries["clean"]["clean_thermal_yield_kwh_kwp"]
+        iam_rows.append(
+            {
+                "iam_model": iam_key or "none",
+                "effective_poa_kwh_m2": sm_i["annual_poa_kwh_m2"],
+                "clean_thermal_yield_kwh_kwp": sm_i["clean_thermal_yield_kwh_kwp"],
+                "middle_combined_yield_kwh_kwp": sm_i["combined_yield_kwh_kwp"],
+                "iam_optical_loss_pct_vs_no_iam": round((1.0 - sm_i["clean_thermal_yield_kwh_kwp"] / base_clean) * 100.0, 2),
+                "temp_loss_pct_of_ideal": sm_i["temp_loss_pct_of_ideal"],
+            }
+        )
+    pd.DataFrame(iam_rows).to_csv(RESULTS_DIR / "iam_comparison.csv", index=False)
+
+    # Task 5b: Tilt (0-40 deg in 5 deg steps), Azimuth (150-210 deg in 15 deg steps), and Module Class comparison in kWh/kWp
+    eng_rows = []
+    for tilt_deg in range(0, 45, 5):
+        poa_t = compute_poa_irradiance(
+            tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, surface_tilt=float(tilt_deg), surface_azimuth=180.0, iam_model="physical"
+        )
+        poa_t_noiam = poa_t["poa_global"]
+        poa_t_iam = poa_t["poa_effective"]
+        soil_mid = build_soiling_loss_series(poa_t.index, "middle")
+        sm_noiam = summarize_simulation(simulate_dc_output(poa_t_noiam, tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid))
+        sm_iam = summarize_simulation(simulate_dc_output(poa_t_iam, tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid))
+        eng_rows.append(
+            {
+                "sweep_type": "tilt_deg",
+                "parameter_value": float(tilt_deg),
+                "azimuth_deg": 180.0,
+                "gamma_pdc": DEFAULT_GAMMA_PDC,
+                "poa_no_iam_kwh_m2": sm_noiam["annual_poa_kwh_m2"],
+                "poa_iam_phys_kwh_m2": sm_iam["annual_poa_kwh_m2"],
+                "clean_yield_no_iam_kwh_kwp": sm_noiam["clean_thermal_yield_kwh_kwp"],
+                "clean_yield_iam_phys_kwh_kwp": sm_iam["clean_thermal_yield_kwh_kwp"],
+                "middle_yield_iam_phys_kwh_kwp": sm_iam["combined_yield_kwh_kwp"],
+                "temp_loss_pct": sm_iam["temp_loss_pct_of_ideal"],
+            }
+        )
+    for az_deg in [150.0, 165.0, 180.0, 195.0, 210.0]:
+        poa_a = compute_poa_irradiance(
+            tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, surface_tilt=DEFAULT_TILT_DEG, surface_azimuth=az_deg, iam_model="physical"
+        )
+        soil_mid = build_soiling_loss_series(poa_a.index, "middle")
+        sm_noiam = summarize_simulation(simulate_dc_output(poa_a["poa_global"], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid))
+        sm_iam = summarize_simulation(simulate_dc_output(poa_a["poa_effective"], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid))
+        eng_rows.append(
+            {
+                "sweep_type": "azimuth_deg",
+                "parameter_value": az_deg,
+                "azimuth_deg": az_deg,
+                "gamma_pdc": DEFAULT_GAMMA_PDC,
+                "poa_no_iam_kwh_m2": sm_noiam["annual_poa_kwh_m2"],
+                "poa_iam_phys_kwh_m2": sm_iam["annual_poa_kwh_m2"],
+                "clean_yield_no_iam_kwh_kwp": sm_noiam["clean_thermal_yield_kwh_kwp"],
+                "clean_yield_iam_phys_kwh_kwp": sm_iam["clean_thermal_yield_kwh_kwp"],
+                "middle_yield_iam_phys_kwh_kwp": sm_iam["combined_yield_kwh_kwp"],
+                "temp_loss_pct": sm_iam["temp_loss_pct_of_ideal"],
+            }
+        )
+    for cls_name, g_val in [
+        ("PERC (-0.35%/C)", -0.0035),
+        ("TOPCon (-0.30%/C)", -0.0030),
+        ("TOPCon_Jinko (-0.29%/C)", -0.0029),
+        ("HJT (-0.26%/C)", -0.0026),
+    ]:
+        poa_m = compute_poa_irradiance(tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, iam_model="physical")
+        soil_mid = build_soiling_loss_series(poa_m.index, "middle")
+        sm_noiam = summarize_simulation(
+            simulate_dc_output(poa_m["poa_global"], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid, gamma_pdc=g_val)
+        )
+        sm_iam = summarize_simulation(
+            simulate_dc_output(poa_m["poa_effective"], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid, gamma_pdc=g_val)
+        )
+        eng_rows.append(
+            {
+                "sweep_type": f"module_class:{cls_name}",
+                "parameter_value": g_val,
+                "azimuth_deg": 180.0,
+                "gamma_pdc": g_val,
+                "poa_no_iam_kwh_m2": sm_noiam["annual_poa_kwh_m2"],
+                "poa_iam_phys_kwh_m2": sm_iam["annual_poa_kwh_m2"],
+                "clean_yield_no_iam_kwh_kwp": sm_noiam["clean_thermal_yield_kwh_kwp"],
+                "clean_yield_iam_phys_kwh_kwp": sm_iam["clean_thermal_yield_kwh_kwp"],
+                "middle_yield_iam_phys_kwh_kwp": sm_iam["combined_yield_kwh_kwp"],
+                "temp_loss_pct": sm_iam["temp_loss_pct_of_ideal"],
+            }
+        )
+    pd.DataFrame(eng_rows).to_csv(RESULTS_DIR / "engineering_geometry_module_sweep.csv", index=False)
 
     # 8. Save master summary metrics JSON
     era5_stats = {
@@ -790,6 +887,8 @@ def main() -> None:
         "rainfall_sensitivity": rain_sources_rows,
         "rainfall_reset_parametric": param_rain_rows,
         "thermal_dust_coupling": coupling_rows,
+        "iam_comparison": iam_rows,
+        "engineering_geometry_module_sweep": eng_rows,
         "dataset_and_interannual_comparison": nasa_yearly_summaries,
         "sensitivity_analysis": sens_rows,
     }

@@ -45,8 +45,9 @@ def compute_poa_irradiance(
     surface_azimuth: float = DEFAULT_AZIMUTH_DEG,
     albedo: float = DEFAULT_ALBEDO,
     solar_time_offset_minutes: float = 0.0,
+    iam_model: str | None = None,
 ) -> pd.DataFrame:
-    """Compute solar position and Perez plane-of-array (POA) irradiance."""
+    """Compute solar position, Perez POA irradiance, and optional IAM effective irradiance."""
     sol_index = (
         weather.index + pd.Timedelta(minutes=solar_time_offset_minutes)
         if solar_time_offset_minutes != 0.0
@@ -80,8 +81,31 @@ def compute_poa_irradiance(
         model="perez",
     )
     out = poa.copy()
+    aoi = pvlib.irradiance.aoi(
+        surface_tilt=surface_tilt,
+        surface_azimuth=surface_azimuth,
+        solar_zenith=solpos["apparent_zenith"],
+        solar_azimuth=solpos["azimuth"],
+    )
+    out["aoi"] = aoi
     out["solar_zenith"] = solpos["apparent_zenith"]
     out["solar_azimuth"] = solpos["azimuth"]
+
+    if iam_model is not None:
+        if iam_model == "physical":
+            iam_beam = pvlib.iam.physical(aoi, n=1.526, K=4.0, L=0.002).fillna(0.0)
+            iam_diff = pvlib.iam.marion_diffuse("physical", surface_tilt, n=1.526, K=4.0, L=0.002)
+        elif iam_model == "ashrae":
+            iam_beam = pvlib.iam.ashrae(aoi, b=0.05).fillna(0.0)
+            iam_diff = pvlib.iam.marion_diffuse("ashrae", surface_tilt, b=0.05)
+        else:
+            raise ValueError(f"Unknown iam_model: {iam_model}")
+        out["iam_beam"] = iam_beam
+        out["poa_effective"] = (
+            out["poa_direct"] * iam_beam
+            + out["poa_sky_diffuse"] * iam_diff["sky"]
+            + out["poa_ground_diffuse"] * iam_diff["ground"]
+        )
     return out
 
 
