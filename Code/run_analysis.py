@@ -144,14 +144,14 @@ def make_figures(
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-    # --- Figure 1: Abu Dhabi Solar Resource & Thermal Environment (PVGIS TMY) ---
+    # --- Figure 1: Abu Dhabi Solar Resource & Thermal Environment (PVGIS TMY, IAM + 2m Faiman) ---
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.1))
-    m_poa = tmy_poa["poa_global"].groupby(tmy_poa.index.month).sum() / 1000.0
+    m_poa = tmy_poa["poa_effective"].groupby(tmy_poa.index.month).sum() / 1000.0
     m_ghi = tmy_df["ghi"].groupby(tmy_df.index.month).sum() / 1000.0
     x = np.arange(1, 13)
     w = 0.38
     ax1.bar(x - w / 2, m_ghi.values, width=w, color="#6baed6", label="GHI (horizontal)")
-    ax1.bar(x + w / 2, m_poa.values, width=w, color="#08519c", label="POA (24° south tilt)")
+    ax1.bar(x + w / 2, m_poa.values, width=w, color="#08519c", label="Effective POA (24° tilt + IAM)")
     ax1.set_xticks(x)
     ax1.set_xticklabels(months, rotation=35)
     ax1.set_ylabel("Monthly Irradiation (kWh m$^{-2}$)")
@@ -159,13 +159,13 @@ def make_figures(
     ax1.grid(axis="y", alpha=0.25)
     ax1.legend(frameon=False)
 
-    daytime = tmy_poa["poa_global"] > 10.0
+    daytime = tmy_poa["poa_effective"] > 10.0
     m_ta_day = tmy_df.loc[daytime, "temp_air"].groupby(tmy_df.loc[daytime].index.month).mean()
     m_tc_day = t_models.loc[daytime, "temp_cell_faiman"].groupby(t_models.loc[daytime].index.month).mean()
     m_tc_max = t_models["temp_cell_faiman"].groupby(t_models.index.month).max()
 
     ax2.plot(x, m_ta_day.values, "o-", color="#2b8cbe", label="Daytime mean air temp ($T_{air}$)")
-    ax2.plot(x, m_tc_day.values, "s-", color="#e6550d", label="Daytime mean cell temp ($T_{cell}$, Faiman)")
+    ax2.plot(x, m_tc_day.values, "s-", color="#e6550d", label="Daytime mean cell temp ($T_{cell}$, Faiman 2m)")
     ax2.plot(x, m_tc_max.values, "^--", color="#a63603", alpha=0.85, label="Monthly peak cell temp ($T_{cell,max}$)")
     ax2.axhline(25.0, color="#444444", linestyle=":", linewidth=1.1, label="STC reference (25 °C)")
     ax2.set_xticks(x)
@@ -182,7 +182,7 @@ def make_figures(
 
     # --- Figure 2: Thermal Model Cross-Comparison ---
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.1))
-    model_labels = ["Faiman\n(2008)", "SAPM\nGlass/Poly", "SAPM\nGlass/Glass", "PVsyst\nFreestanding"]
+    model_labels = ["Faiman 2m\n(2008)", "SAPM\nGlass/Poly", "SAPM\nGlass/Glass", "PVsyst\nFreestanding"]
     colors = ["#d95f02", "#1b9e77", "#7570b3", "#e7298a"]
     bars = ax1.bar(
         model_labels,
@@ -328,9 +328,9 @@ def make_figures(
 
     # --- Figure 5: Dataset Product Separation, Inter-Annual Spread & Parametric Sensitivity ---
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 4.2))
-    # Panel (a): Separate PVGIS TMY, ERA5 2005-2023 (inter-annual spread), and NASA POWER 2022-2025 (alternative product)
+    # Panel (a): Separate PVGIS TMY, ERA5 2005-2023 (NOAA GSOD rain), and NASA POWER 2022-2025 (alt product)
     era5_df_plot = nasa_yearly_summaries["ERA5_INTERANNUAL_DF"]
-    grp_labels = ["PVGIS\nTMY", "ERA5\n(2005–2023)", "NASA\n2022", "NASA\n2023", "NASA\n2024", "NASA\n2025"]
+    grp_labels = ["PVGIS\nTMY", "ERA5+GSOD\n(2005–2023)", "NASA\n2022", "NASA\n2023", "NASA\n2024", "NASA\n2025"]
     nasa_keys = ["NASA_2022", "NASA_2023", "NASA_2024", "NASA_2025"]
 
     t_vals = [
@@ -339,11 +339,11 @@ def make_figures(
     ] + [nasa_yearly_summaries[k]["clean"]["temp_loss_pct_of_ideal"] for k in nasa_keys]
     m_vals = [
         nasa_yearly_summaries["PVGIS_TMY"]["middle"]["dust_incremental_loss_pct_of_ideal"],
-        float(era5_df_plot["middle_dust_incr_pct"].mean()),
+        float(era5_df_plot["gsod_middle_dust_incr_pct"].mean()),
     ] + [nasa_yearly_summaries[k]["middle"]["dust_incremental_loss_pct_of_ideal"] for k in nasa_keys]
     h_vals = [
         nasa_yearly_summaries["PVGIS_TMY"]["high"]["dust_incremental_loss_pct_of_ideal"],
-        float(era5_df_plot["high_dust_incr_pct"].mean()),
+        float(era5_df_plot["gsod_high_dust_incr_pct"].mean()),
     ] + [nasa_yearly_summaries[k]["high"]["dust_incremental_loss_pct_of_ideal"] for k in nasa_keys]
 
     xi = np.arange(len(grp_labels))
@@ -352,8 +352,8 @@ def make_figures(
     ax1.bar(xi, m_vals, width=w, color="#2b8cbe", label="Dust loss (Middle: 30-d)")
     ax1.bar(xi + w, h_vals, width=w, color="#de2d26", label="Dust loss (High: rain-only)")
 
-    # Min-max error bars on ERA5 2005-2023 (index 1)
-    for x_off, col_name in [(-w, "temp_loss_pct_of_ideal"), (0.0, "middle_dust_incr_pct"), (w, "high_dust_incr_pct")]:
+    # Min-max error bars on ERA5+GSOD 2005-2023 (index 1)
+    for x_off, col_name in [(-w, "temp_loss_pct_of_ideal"), (0.0, "gsod_middle_dust_incr_pct"), (w, "gsod_high_dust_incr_pct")]:
         mn = float(era5_df_plot[col_name].mean())
         lo = mn - float(era5_df_plot[col_name].min())
         hi = float(era5_df_plot[col_name].max()) - mn
@@ -365,7 +365,7 @@ def make_figures(
     ax1.set_xticklabels(grp_labels, fontsize=8.0)
     ax1.set_ylim(0, 46)
     ax1.set_ylabel("Annual Loss (% of Ideal STC)")
-    ax1.set_title("(a) Inter-Annual (ERA5) vs. Alt-Product (NASA POWER)")
+    ax1.set_title("(a) Inter-Annual (ERA5+GSOD) vs. Alt-Product (NASA)")
     ax1.grid(axis="y", alpha=0.25)
     ax1.legend(frameon=False, loc="upper left", fontsize=7.2)
 
@@ -376,7 +376,7 @@ def make_figures(
     ax2.axvline(t_vals[0], color="#d95f02", linestyle="--", lw=1.3, label=f"Baseline ({t_vals[0]:.2f}%)")
     pretty_labels = [
         r"HJT ($\gamma = -0.26\%\ ^\circ\mathrm{C}^{-1}$, Huasun)",
-        r"TOPCon ($\gamma = -0.30\%\ ^\circ\mathrm{C}^{-1}$, N-type)",
+        r"TOPCon ($\gamma = -0.29\%\ ^\circ\mathrm{C}^{-1}$, Jinko)",
         r"PERC ($\gamma = -0.35\%\ ^\circ\mathrm{C}^{-1}$, baseline)",
         "Albedo = 0.20",
         "Albedo = 0.35 (bright sand)",
@@ -411,58 +411,84 @@ def main() -> None:
     a_shah, b_shah, rmse_shah = fit_shah2020_power_law()
     shah_ci = fit_shah2020_power_law_with_ci()
 
-    # 2. Compute POA & cell temperatures on PVGIS TMY
-    tmy_poa = compute_poa_irradiance(tmy_df, LATITUDE, LONGITUDE, ELEVATION_M)
+    # 2. Compute POA (IAM physical primary) & 2 m wind-height-corrected Faiman temperatures on PVGIS TMY
+    tmy_poa = compute_poa_irradiance(tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, iam_model="physical")
+    ws_tmy_10m = tmy_df["wind_speed"]
+    ws_tmy_2m = scale_wind_speed_height(ws_tmy_10m, from_height_m=10.0, to_height_m=2.0, alpha=0.143)
+    ws_tmy_2m_rough = scale_wind_speed_height(ws_tmy_10m, from_height_m=10.0, to_height_m=2.0, alpha=0.20)
     t_models = compute_cell_temperatures(
-        tmy_poa["poa_global"], tmy_df["temp_air"], tmy_df["wind_speed"]
+        tmy_poa["poa_effective"], tmy_df["temp_air"], ws_tmy_2m
     )
 
-    # 3. Run all 4 soiling scenarios on PVGIS TMY (Faiman primary)
+    # 3. Primary baseline: IAM-on (physical) + 2 m wind-corrected Faiman (alpha = 0.143)
     scenarios = ["clean", "low", "middle", "high"]
     sims_tmy = {}
     tmy_summaries = {}
     for sc in scenarios:
         soil_s = build_soiling_loss_series(tmy_poa.index, sc)
         sim = simulate_dc_output(
-            poa_global=tmy_poa["poa_global"],
+            poa_global=tmy_poa["poa_effective"],
             temp_air=tmy_df["temp_air"],
-            wind_speed=tmy_df["wind_speed"],
+            wind_speed=ws_tmy_2m,
             soiling_loss=soil_s,
             temp_model="faiman",
         )
         sims_tmy[sc] = sim
         tmy_summaries[sc] = summarize_simulation(sim)
 
-    # 4. Thermal model comparison (Clean & Middle dust)
-    thermal_rows = []
-    for tm_key, tm_name in [
-        ("faiman", "Faiman (2008)"),
-        ("sapm_gp", "SAPM Open-Rack Glass/Polymer"),
-        ("sapm_gg", "SAPM Open-Rack Glass/Glass"),
-        ("pvsyst", "PVsyst Freestanding"),
+    # Baseline comparison table (IAM-on+2m vs IAM-on+10m vs IAM-on+2m rough vs Legacy No-IAM+10m)
+    baseline_comp_rows = []
+    for b_lbl, g_ser, w_ser in [
+        ("Primary: IAM physical + Faiman 2 m (alpha=0.143)", tmy_poa["poa_effective"], ws_tmy_2m),
+        ("Alt wind: IAM physical + Faiman 10 m (unadjusted)", tmy_poa["poa_effective"], ws_tmy_10m),
+        ("Rough terrain: IAM physical + Faiman 2 m (alpha=0.20)", tmy_poa["poa_effective"], ws_tmy_2m_rough),
+        ("Legacy ref: No IAM + Faiman 10 m", tmy_poa["poa_global"], ws_tmy_10m),
     ]:
-        soil_mid = build_soiling_loss_series(tmy_poa.index, "middle")
-        sim_tm = simulate_dc_output(
-            tmy_poa["poa_global"],
-            tmy_df["temp_air"],
-            tmy_df["wind_speed"],
-            soil_mid,
-            temp_model=tm_key,
-        )
-        s_tm = summarize_simulation(sim_tm)
-        s_tm["model_key"] = tm_key
-        s_tm["model_name"] = tm_name
-        thermal_rows.append(s_tm)
+        for sc in scenarios:
+            s_b = build_soiling_loss_series(tmy_poa.index, sc)
+            sm_b = summarize_simulation(simulate_dc_output(g_ser, tmy_df["temp_air"], w_ser, s_b, temp_model="faiman"))
+            sm_b["baseline_case"] = b_lbl
+            sm_b["scenario"] = sc
+            baseline_comp_rows.append(sm_b)
+    pd.DataFrame(baseline_comp_rows).to_csv(RESULTS_DIR / "baseline_comparison.csv", index=False)
+
+    # 4. Thermal model comparison across ALL scenarios (IAM physical; Faiman uses 2 m wind, SAPM uses 10 m wind)
+    thermal_rows = []
+    thermal_all_rows = []
+    for tm_key, tm_name, tm_ws in [
+        ("faiman", "Faiman (2008, 2 m wind)", ws_tmy_2m),
+        ("sapm_gp", "SAPM Open-Rack Glass/Polymer (10 m wind)", ws_tmy_10m),
+        ("sapm_gg", "SAPM Open-Rack Glass/Glass (10 m wind)", ws_tmy_10m),
+        ("pvsyst", "PVsyst Freestanding (wind-indep.)", ws_tmy_10m),
+    ]:
+        for sc in scenarios:
+            soil_sc = build_soiling_loss_series(tmy_poa.index, sc)
+            sim_tm = simulate_dc_output(
+                tmy_poa["poa_effective"],
+                tmy_df["temp_air"],
+                tm_ws,
+                soil_sc,
+                temp_model=tm_key,
+            )
+            s_tm = summarize_simulation(sim_tm)
+            s_tm["model_key"] = tm_key
+            s_tm["model_name"] = tm_name
+            s_tm["scenario"] = sc
+            thermal_all_rows.append(s_tm)
+            if sc == "middle":
+                thermal_rows.append(dict(s_tm))
     thermal_comp_df = pd.DataFrame(thermal_rows)
     thermal_comp_df.to_csv(RESULTS_DIR / "thermal_model_comparison.csv", index=False)
+    pd.DataFrame(thermal_all_rows).to_csv(RESULTS_DIR / "thermal_model_all_scenarios.csv", index=False)
 
-    # 5. Monthly breakdown table for PVGIS TMY
+    # 5. Monthly breakdown table for PVGIS TMY (IAM physical + 2 m Faiman primary)
     scale_kwh_kwp = (1000.0 / DEFAULT_PDC0_W) / 1000.0
     m_df = pd.DataFrame(index=range(1, 13))
     m_df.index.name = "month"
     m_df["ghi_kwh_m2"] = (tmy_df["ghi"].groupby(tmy_df.index.month).sum() / 1000.0).round(2)
-    m_df["poa_kwh_m2"] = (tmy_poa["poa_global"].groupby(tmy_poa.index.month).sum() / 1000.0).round(2)
-    daytime = tmy_poa["poa_global"] > 10.0
+    m_df["poa_no_iam_kwh_m2"] = (tmy_poa["poa_global"].groupby(tmy_poa.index.month).sum() / 1000.0).round(2)
+    m_df["poa_kwh_m2"] = (tmy_poa["poa_effective"].groupby(tmy_poa.index.month).sum() / 1000.0).round(2)
+    daytime = tmy_poa["poa_effective"] > 10.0
     m_df["daytime_tair_mean_c"] = tmy_df.loc[daytime, "temp_air"].groupby(tmy_df.loc[daytime].index.month).mean().round(2)
     m_df["daytime_tcell_mean_c"] = t_models.loc[daytime, "temp_cell_faiman"].groupby(t_models.loc[daytime].index.month).mean().round(2)
     m_df["ideal_stc_kwh_kwp"] = (sims_tmy["clean"]["p_ideal_w"].groupby(sims_tmy["clean"].index.month).sum() * scale_kwh_kwp).round(2)
@@ -475,27 +501,35 @@ def main() -> None:
         m_df[col_dl] = (((m_df["clean_thermal_kwh_kwp"] - m_df[col_y]) / m_df["ideal_stc_kwh_kwp"]) * 100.0).round(2)
     m_df.to_csv(RESULTS_DIR / "monthly_breakdown.csv")
 
-    # 6. ERA5 2005-2023 inter-annual variability (separate from NASA POWER data-product confound)
+    # 6. Round 2 Item 3: 19-year (2005-2023) & 20-year (2005-2024) inter-annual runs with NOAA GSOD station 41217 rain
+    #    (primary) and ERA5 rain (sensitivity), under IAM-physical + 2 m Faiman baseline
     era5_rows = []
-    for yr in range(2005, 2024):
+    for yr in range(2005, 2025):
         sub_e = era5_df[era5_df.index.year == yr]
         poa_e = compute_poa_irradiance(
-            sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0
+            sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0, iam_model="physical"
         )
+        ws_e_2m = scale_wind_speed_height(sub_e["wind_speed"], 10.0, 2.0, alpha=0.143)
         daily_rain_e = sub_e["precip_mm"].resample("D").sum()
-        yr_metrics = {}
+        daily_rain_gsod = gsod_rain[gsod_rain.index.year == yr].dropna()
+
+        yr_gsod = {}
+        yr_era5rain = {}
         for sc in scenarios:
-            soil_e = build_soiling_loss_series(
-                poa_e.index, sc, daily_precip_mm=daily_rain_e, rain_threshold_mm=5.0
+            s_g = build_soiling_loss_series(poa_e.index, sc, daily_precip_mm=daily_rain_gsod, rain_threshold_mm=5.0)
+            yr_gsod[sc] = summarize_simulation(
+                simulate_dc_output(poa_e["poa_effective"], sub_e["temp_air"], ws_e_2m, s_g, temp_model="faiman")
             )
-            sim_e = simulate_dc_output(
-                poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], soil_e, temp_model="faiman"
+            s_er = build_soiling_loss_series(poa_e.index, sc, daily_precip_mm=daily_rain_e, rain_threshold_mm=5.0)
+            yr_era5rain[sc] = summarize_simulation(
+                simulate_dc_output(poa_e["poa_effective"], sub_e["temp_air"], ws_e_2m, s_er, temp_model="faiman")
             )
-            yr_metrics[sc] = summarize_simulation(sim_e)
+
         ghi_e = float(sub_e["ghi"].sum() / 1000.0)
         dni_e = float(sub_e["dni"].sum() / 1000.0)
         dhi_e = float(sub_e["dhi"].sum() / 1000.0)
-        poa_yr = yr_metrics["clean"]["annual_poa_kwh_m2"]
+        poa_noiam_yr = float(poa_e["poa_global"].sum() / 1000.0)
+        poa_eff_yr = yr_gsod["clean"]["annual_poa_kwh_m2"]
         era5_rows.append(
             {
                 "year": yr,
@@ -503,69 +537,79 @@ def main() -> None:
                 "dni_kwh_m2": round(dni_e, 2),
                 "dhi_kwh_m2": round(dhi_e, 2),
                 "dhi_fraction": round(dhi_e / ghi_e, 4),
-                "poa_kwh_m2": poa_yr,
-                "transposition_gain_poa_ghi": round(poa_yr / ghi_e, 4),
-                "clean_thermal_kwh_kwp": yr_metrics["clean"]["clean_thermal_yield_kwh_kwp"],
-                "temp_loss_pct_of_ideal": yr_metrics["clean"]["temp_loss_pct_of_ideal"],
-                "low_dust_incr_pct": yr_metrics["low"]["dust_incremental_loss_pct_of_ideal"],
-                "middle_dust_incr_pct": yr_metrics["middle"]["dust_incremental_loss_pct_of_ideal"],
-                "high_dust_incr_pct": yr_metrics["high"]["dust_incremental_loss_pct_of_ideal"],
-                "high_combined_loss_pct": yr_metrics["high"]["combined_loss_pct_of_ideal"],
-                "rain_events_ge_5mm": int((daily_rain_e >= 5.0).sum()),
-                "annual_precip_mm": round(float(daily_rain_e.sum()), 2),
+                "poa_no_iam_kwh_m2": round(poa_noiam_yr, 2),
+                "poa_kwh_m2": poa_eff_yr,
+                "transposition_gain_poa_ghi": round(poa_noiam_yr / ghi_e, 4),
+                "clean_thermal_kwh_kwp": yr_gsod["clean"]["clean_thermal_yield_kwh_kwp"],
+                "temp_loss_pct_of_ideal": yr_gsod["clean"]["temp_loss_pct_of_ideal"],
+                "gsod_valid_rain_days": int(len(daily_rain_gsod)),
+                "gsod_precip_mm": round(float(daily_rain_gsod.sum()), 2),
+                "gsod_rain_events_ge_5mm": int((daily_rain_gsod >= 5.0).sum()),
+                "gsod_middle_dust_incr_pct": yr_gsod["middle"]["dust_incremental_loss_pct_of_ideal"],
+                "gsod_high_dust_incr_pct": yr_gsod["high"]["dust_incremental_loss_pct_of_ideal"],
+                "gsod_high_combined_loss_pct": yr_gsod["high"]["combined_loss_pct_of_ideal"],
+                "era5_precip_mm": round(float(daily_rain_e.sum()), 2),
+                "era5_rain_events_ge_5mm": int((daily_rain_e >= 5.0).sum()),
+                "era5_middle_dust_incr_pct": yr_era5rain["middle"]["dust_incremental_loss_pct_of_ideal"],
+                "era5_high_dust_incr_pct": yr_era5rain["high"]["dust_incremental_loss_pct_of_ideal"],
             }
         )
-    era5_interannual_df = pd.DataFrame(era5_rows)
+    era5_all_df = pd.DataFrame(era5_rows)
+    era5_all_df.to_csv(RESULTS_DIR / "era5_gsod_interannual_2005_2024.csv", index=False)
+    era5_interannual_df = era5_all_df[era5_all_df["year"] <= 2023].copy()
     era5_interannual_df.to_csv(RESULTS_DIR / "era5_interannual_2005_2023.csv", index=False)
 
-    # 6b. NASA POWER 2022-2025 alternative-product sensitivity (including complete 2025)
+    # 6b. NASA POWER 2022-2025 alternative-product sensitivity (same IAM physical + 2 m Faiman baseline)
     nasa_yearly_summaries = {"PVGIS_TMY": tmy_summaries}
     dataset_rows = [
         {
             "dataset": "PVGIS_TMY",
-            "product_role": "Primary TMY baseline (SARAH3/ERA5)",
+            "product_role": "Primary TMY baseline (SARAH3/ERA5, IAM+2m)",
             "ghi_kwh_m2": round(float(tmy_df["ghi"].sum() / 1000.0), 2),
             "dni_kwh_m2": round(float(tmy_df["dni"].sum() / 1000.0), 2),
             "dhi_kwh_m2": round(float(tmy_df["dhi"].sum() / 1000.0), 2),
             "dhi_fraction": round(float(tmy_df["dhi"].sum() / tmy_df["ghi"].sum()), 4),
-            "poa_kwh_m2": tmy_summaries["clean"]["annual_poa_kwh_m2"],
+            "poa_no_iam_kwh_m2": round(float(tmy_poa["poa_global"].sum() / 1000.0), 2),
+            "poa_eff_iam_kwh_m2": tmy_summaries["clean"]["annual_poa_kwh_m2"],
             "transposition_gain_poa_ghi": round(
-                tmy_summaries["clean"]["annual_poa_kwh_m2"] / float(tmy_df["ghi"].sum() / 1000.0), 4
+                float(tmy_poa["poa_global"].sum() / 1000.0) / float(tmy_df["ghi"].sum() / 1000.0), 4
             ),
             "clean_thermal_kwh_kwp": tmy_summaries["clean"]["clean_thermal_yield_kwh_kwp"],
             "temp_loss_pct": tmy_summaries["clean"]["temp_loss_pct_of_ideal"],
             "middle_dust_incr_pct": tmy_summaries["middle"]["dust_incremental_loss_pct_of_ideal"],
             "high_dust_incr_pct": tmy_summaries["high"]["dust_incremental_loss_pct_of_ideal"],
-            "rain_days_ge_5mm": 2,
+            "rain_days_ge_5mm": 2.0,
             "annual_precip_mm": np.nan,
         },
         {
-            "dataset": "ERA5_2005_2023_MEAN",
-            "product_role": "19-yr ERA5 inter-annual mean (Open-Meteo)",
+            "dataset": "ERA5_GSOD_2005_2023_MEAN",
+            "product_role": "19-yr ERA5 met + GSOD 41217 rain (IAM+2m)",
             "ghi_kwh_m2": round(float(era5_interannual_df["ghi_kwh_m2"].mean()), 2),
             "dni_kwh_m2": round(float(era5_interannual_df["dni_kwh_m2"].mean()), 2),
             "dhi_kwh_m2": round(float(era5_interannual_df["dhi_kwh_m2"].mean()), 2),
             "dhi_fraction": round(float(era5_interannual_df["dhi_fraction"].mean()), 4),
-            "poa_kwh_m2": round(float(era5_interannual_df["poa_kwh_m2"].mean()), 2),
+            "poa_no_iam_kwh_m2": round(float(era5_interannual_df["poa_no_iam_kwh_m2"].mean()), 2),
+            "poa_eff_iam_kwh_m2": round(float(era5_interannual_df["poa_kwh_m2"].mean()), 2),
             "transposition_gain_poa_ghi": round(float(era5_interannual_df["transposition_gain_poa_ghi"].mean()), 4),
             "clean_thermal_kwh_kwp": round(float(era5_interannual_df["clean_thermal_kwh_kwp"].mean()), 2),
             "temp_loss_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].mean()), 2),
-            "middle_dust_incr_pct": round(float(era5_interannual_df["middle_dust_incr_pct"].mean()), 2),
-            "high_dust_incr_pct": round(float(era5_interannual_df["high_dust_incr_pct"].mean()), 2),
-            "rain_days_ge_5mm": round(float(era5_interannual_df["rain_events_ge_5mm"].mean()), 2),
-            "annual_precip_mm": round(float(era5_interannual_df["annual_precip_mm"].mean()), 2),
+            "middle_dust_incr_pct": round(float(era5_interannual_df["gsod_middle_dust_incr_pct"].mean()), 2),
+            "high_dust_incr_pct": round(float(era5_interannual_df["gsod_high_dust_incr_pct"].mean()), 2),
+            "rain_days_ge_5mm": round(float(era5_interannual_df["gsod_rain_events_ge_5mm"].mean()), 2),
+            "annual_precip_mm": round(float(era5_interannual_df["gsod_precip_mm"].mean()), 2),
         },
     ]
 
     for yr in sorted(nasa_df.index.year.unique()):
         sub = nasa_df[nasa_df.index.year == yr]
-        poa_y = compute_poa_irradiance(sub, LATITUDE, LONGITUDE, ELEVATION_M)
+        poa_y = compute_poa_irradiance(sub, LATITUDE, LONGITUDE, ELEVATION_M, iam_model="physical")
+        ws_n_2m = scale_wind_speed_height(sub["wind_speed"], 10.0, 2.0, alpha=0.143)
         daily_rain = sub["PRECTOTCORR"].resample("D").sum()
         yr_sum = {}
         for sc in scenarios:
             soil_y = build_soiling_loss_series(poa_y.index, sc, daily_precip_mm=daily_rain, rain_threshold_mm=5.0)
             sim_y = simulate_dc_output(
-                poa_y["poa_global"], sub["temp_air"], sub["wind_speed"], soil_y, temp_model="faiman"
+                poa_y["poa_effective"], sub["temp_air"], ws_n_2m, soil_y, temp_model="faiman"
             )
             yr_sum[sc] = summarize_simulation(sim_y)
         yr_sum["rain_events_ge_5mm"] = int((daily_rain >= 5.0).sum())
@@ -575,17 +619,19 @@ def main() -> None:
         ghi_n = float(sub["ghi"].sum() / 1000.0)
         dni_n = float(sub["dni"].sum() / 1000.0)
         dhi_n = float(sub["dhi"].sum() / 1000.0)
-        poa_n = yr_sum["clean"]["annual_poa_kwh_m2"]
+        poa_noiam_n = float(poa_y["poa_global"].sum() / 1000.0)
+        poa_eff_n = yr_sum["clean"]["annual_poa_kwh_m2"]
         dataset_rows.append(
             {
                 "dataset": f"NASA_POWER_{yr}",
-                "product_role": "Alternative product sensitivity (MERRA2/SYN1DEG)",
+                "product_role": "Alternative product sensitivity (MERRA2/SYN1DEG, IAM+2m)",
                 "ghi_kwh_m2": round(ghi_n, 2),
                 "dni_kwh_m2": round(dni_n, 2),
                 "dhi_kwh_m2": round(dhi_n, 2),
                 "dhi_fraction": round(dhi_n / ghi_n, 4),
-                "poa_kwh_m2": poa_n,
-                "transposition_gain_poa_ghi": round(poa_n / ghi_n, 4),
+                "poa_no_iam_kwh_m2": round(poa_noiam_n, 2),
+                "poa_eff_iam_kwh_m2": poa_eff_n,
+                "transposition_gain_poa_ghi": round(poa_noiam_n / ghi_n, 4),
                 "clean_thermal_kwh_kwp": yr_sum["clean"]["clean_thermal_yield_kwh_kwp"],
                 "temp_loss_pct": yr_sum["clean"]["temp_loss_pct_of_ideal"],
                 "middle_dust_incr_pct": yr_sum["middle"]["dust_incremental_loss_pct_of_ideal"],
@@ -597,16 +643,93 @@ def main() -> None:
     dataset_comp_df = pd.DataFrame(dataset_rows)
     dataset_comp_df.to_csv(RESULTS_DIR / "dataset_comparison.csv", index=False)
 
-    # 6c. Task 3: Independent Rainfall Comparison & Parametric Rain-Reset Sensitivity
+    # 6b2. Round 2 Item 2: Ground comparison against Mokhtar et al. (2010) [Mirfa/Abu Dhabi 2008] & -7% GHI sensitivity
+    mokhtar_ghi, mokhtar_dni = 2044.0, 1800.0
+    e08 = era5_all_df[era5_all_df["year"] == 2008].iloc[0]
+    nasa_mean_ghi = float(np.mean([r["ghi_kwh_m2"] for r in dataset_rows if r["dataset"].startswith("NASA_POWER_")]))
+    nasa_mean_dni = float(np.mean([r["dni_kwh_m2"] for r in dataset_rows if r["dataset"].startswith("NASA_POWER_")]))
+    nasa_mean_dhi = float(np.mean([r["dhi_kwh_m2"] for r in dataset_rows if r["dataset"].startswith("NASA_POWER_")]))
+    ground_rows = [
+        {
+            "source": "Mokhtar et al. (2010) [2008 Mirfa/Abu Dhabi ground]",
+            "ghi_kwh_m2": mokhtar_ghi,
+            "dni_kwh_m2": mokhtar_dni,
+            "dhi_kwh_m2": np.nan,
+            "dhi_pct_of_ghi": np.nan,
+            "ghi_bias_vs_mokhtar_pct": 0.0,
+            "dni_bias_vs_mokhtar_pct": 0.0,
+        },
+        {
+            "source": "PVGIS TMY (SARAH3/ERA5)",
+            "ghi_kwh_m2": round(float(tmy_df["ghi"].sum() / 1000.0), 2),
+            "dni_kwh_m2": round(float(tmy_df["dni"].sum() / 1000.0), 2),
+            "dhi_kwh_m2": round(float(tmy_df["dhi"].sum() / 1000.0), 2),
+            "dhi_pct_of_ghi": round(float(tmy_df["dhi"].sum() / tmy_df["ghi"].sum() * 100.0), 2),
+            "ghi_bias_vs_mokhtar_pct": round((float(tmy_df["ghi"].sum() / 1000.0) / mokhtar_ghi - 1.0) * 100.0, 2),
+            "dni_bias_vs_mokhtar_pct": round((float(tmy_df["dni"].sum() / 1000.0) / mokhtar_dni - 1.0) * 100.0, 2),
+        },
+        {
+            "source": "ERA5 2008 (matched year)",
+            "ghi_kwh_m2": float(e08["ghi_kwh_m2"]),
+            "dni_kwh_m2": float(e08["dni_kwh_m2"]),
+            "dhi_kwh_m2": float(e08["dhi_kwh_m2"]),
+            "dhi_pct_of_ghi": round(float(e08["dhi_fraction"]) * 100.0, 2),
+            "ghi_bias_vs_mokhtar_pct": round((float(e08["ghi_kwh_m2"]) / mokhtar_ghi - 1.0) * 100.0, 2),
+            "dni_bias_vs_mokhtar_pct": round((float(e08["dni_kwh_m2"]) / mokhtar_dni - 1.0) * 100.0, 2),
+        },
+        {
+            "source": "ERA5 2005-2023 Mean",
+            "ghi_kwh_m2": round(float(era5_interannual_df["ghi_kwh_m2"].mean()), 2),
+            "dni_kwh_m2": round(float(era5_interannual_df["dni_kwh_m2"].mean()), 2),
+            "dhi_kwh_m2": round(float(era5_interannual_df["dhi_kwh_m2"].mean()), 2),
+            "dhi_pct_of_ghi": round(float(era5_interannual_df["dhi_fraction"].mean()) * 100.0, 2),
+            "ghi_bias_vs_mokhtar_pct": round((float(era5_interannual_df["ghi_kwh_m2"].mean()) / mokhtar_ghi - 1.0) * 100.0, 2),
+            "dni_bias_vs_mokhtar_pct": round((float(era5_interannual_df["dni_kwh_m2"].mean()) / mokhtar_dni - 1.0) * 100.0, 2),
+        },
+        {
+            "source": "NASA POWER 2022-2025 Mean",
+            "ghi_kwh_m2": round(nasa_mean_ghi, 2),
+            "dni_kwh_m2": round(nasa_mean_dni, 2),
+            "dhi_kwh_m2": round(nasa_mean_dhi, 2),
+            "dhi_pct_of_ghi": round(nasa_mean_dhi / nasa_mean_ghi * 100.0, 2),
+            "ghi_bias_vs_mokhtar_pct": round((nasa_mean_ghi / mokhtar_ghi - 1.0) * 100.0, 2),
+            "dni_bias_vs_mokhtar_pct": round((nasa_mean_dni / mokhtar_dni - 1.0) * 100.0, 2),
+        },
+    ]
+    pd.DataFrame(ground_rows).to_csv(RESULTS_DIR / "ground_comparison_mokhtar2010.csv", index=False)
+
+    # -7% GHI bias sensitivity on absolute yield (kWh/kWp) under primary baseline
+    ghi_m7_rows = []
+    for sc in scenarios:
+        s_m7 = build_soiling_loss_series(tmy_poa.index, sc)
+        sm_base = tmy_summaries[sc]
+        sm_m7 = summarize_simulation(
+            simulate_dc_output(tmy_poa["poa_effective"] * 0.93, tmy_df["temp_air"], ws_tmy_2m, s_m7, temp_model="faiman")
+        )
+        ghi_m7_rows.append(
+            {
+                "scenario": sc,
+                "baseline_yield_kwh_kwp": sm_base["combined_yield_kwh_kwp"],
+                "minus7pct_ghi_yield_kwh_kwp": sm_m7["combined_yield_kwh_kwp"],
+                "yield_delta_kwh_kwp": round(sm_m7["combined_yield_kwh_kwp"] - sm_base["combined_yield_kwh_kwp"], 2),
+                "yield_delta_pct": round((sm_m7["combined_yield_kwh_kwp"] / sm_base["combined_yield_kwh_kwp"] - 1.0) * 100.0, 2),
+                "temp_loss_pct_at_minus7": sm_m7["temp_loss_pct_of_ideal"],
+            }
+        )
+    pd.DataFrame(ghi_m7_rows).to_csv(RESULTS_DIR / "ghi_bias_minus7pct_sensitivity.csv", index=False)
+
+    # 6c. Task 3 + Round 2: Independent Rainfall Comparison & Parametric Rain-Reset Sensitivity (IAM-on + 2 m Faiman)
     rain_sources_rows = []
     era5_daily_rain = era5_df["precip_mm"].resample("D").sum()
     for yr in [2022, 2023, 2024, 2025]:
         sub_n = nasa_df[nasa_df.index.year == yr]
-        poa_n = compute_poa_irradiance(sub_n, LATITUDE, LONGITUDE, ELEVATION_M)
+        poa_n = compute_poa_irradiance(sub_n, LATITUDE, LONGITUDE, ELEVATION_M, iam_model="physical")
+        ws_n_2m = scale_wind_speed_height(sub_n["wind_speed"], 10.0, 2.0, PRIMARY_WIND_ALPHA)
         sub_e = era5_df[era5_df.index.year == yr]
         poa_e = compute_poa_irradiance(
-            sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0
+            sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0, iam_model="physical"
         )
+        ws_e_2m = scale_wind_speed_height(sub_e["wind_speed"], 10.0, 2.0, PRIMARY_WIND_ALPHA)
         rain_map = {
             "NASA_POWER_PRECTOTCORR": sub_n["PRECTOTCORR"].resample("D").sum(),
             "ERA5_precip": era5_daily_rain[era5_daily_rain.index.year == yr],
@@ -617,16 +740,16 @@ def main() -> None:
             valid_r = r_series.dropna()
             ann_mm = round(float(valid_r.sum()), 2)
             ge5 = int((valid_r >= 5.0).sum())
-            # Evaluate on NASA POWER meteorology (directly comparable to original 10.34%-35.79% range)
+            # Evaluate on NASA POWER meteorology (IAM-on + 2 m Faiman)
             soil_m_n = build_soiling_loss_series(poa_n.index, "middle", daily_precip_mm=valid_r, rain_threshold_mm=5.0)
             soil_h_n = build_soiling_loss_series(poa_n.index, "high", daily_precip_mm=valid_r, rain_threshold_mm=5.0)
-            sum_m_n = summarize_simulation(simulate_dc_output(poa_n["poa_global"], sub_n["temp_air"], sub_n["wind_speed"], soil_m_n))
-            sum_h_n = summarize_simulation(simulate_dc_output(poa_n["poa_global"], sub_n["temp_air"], sub_n["wind_speed"], soil_h_n))
-            # Also evaluate on ERA5 meteorology
+            sum_m_n = summarize_simulation(simulate_dc_output(poa_n["poa_effective"], sub_n["temp_air"], ws_n_2m, soil_m_n))
+            sum_h_n = summarize_simulation(simulate_dc_output(poa_n["poa_effective"], sub_n["temp_air"], ws_n_2m, soil_h_n))
+            # Also evaluate on ERA5 meteorology (IAM-on + 2 m Faiman)
             soil_m_e = build_soiling_loss_series(poa_e.index, "middle", daily_precip_mm=valid_r, rain_threshold_mm=5.0)
             soil_h_e = build_soiling_loss_series(poa_e.index, "high", daily_precip_mm=valid_r, rain_threshold_mm=5.0)
-            sum_m_e = summarize_simulation(simulate_dc_output(poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], soil_m_e))
-            sum_h_e = summarize_simulation(simulate_dc_output(poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], soil_h_e))
+            sum_m_e = summarize_simulation(simulate_dc_output(poa_e["poa_effective"], sub_e["temp_air"], ws_e_2m, soil_m_e))
+            sum_h_e = summarize_simulation(simulate_dc_output(poa_e["poa_effective"], sub_e["temp_air"], ws_e_2m, soil_h_e))
             rain_sources_rows.append(
                 {
                     "year": yr,
@@ -643,7 +766,7 @@ def main() -> None:
     rainfall_sens_df = pd.DataFrame(rain_sources_rows)
     rainfall_sens_df.to_csv(RESULTS_DIR / "rainfall_sensitivity.csv", index=False)
 
-    # Parametric rain-reset fraction (0.3, 0.6, 1.0), light-rain cementation, and TMY rain timing
+    # Parametric rain-reset fraction (0.3, 0.6, 1.0), light-rain cementation, and TMY rain timing (IAM-on + 2 m Faiman)
     param_rain_rows = []
     # (a) PVGIS TMY High-dust under Day (35, 340) vs Climatological Jan/Mar median (15, 74)
     for timing_label, r_days in [("TMY_baseline_d35_d340", (35, 340)), ("TMY_climatology_Jan15_Mar15", (15, 74))]:
@@ -651,7 +774,7 @@ def main() -> None:
             s_p = build_soiling_loss_series(
                 tmy_poa.index, "high", rain_reset_fraction=f_rst, tmy_rain_days=r_days
             )
-            sm = summarize_simulation(simulate_dc_output(tmy_poa["poa_global"], tmy_df["temp_air"], tmy_df["wind_speed"], s_p))
+            sm = summarize_simulation(simulate_dc_output(tmy_poa["poa_effective"], tmy_df["temp_air"], ws_tmy_2m, s_p))
             param_rain_rows.append(
                 {
                     "case": timing_label,
@@ -664,7 +787,10 @@ def main() -> None:
     # (b) ERA5 2023 & 2024 with NOAA GSOD airport rain: reset_fraction = 0.3, 0.6, 1.0 + cementation case
     for yr in [2023, 2024]:
         sub_e = era5_df[era5_df.index.year == yr]
-        poa_e = compute_poa_irradiance(sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0)
+        poa_e = compute_poa_irradiance(
+            sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0, iam_model="physical"
+        )
+        ws_e_2m = scale_wind_speed_height(sub_e["wind_speed"], 10.0, 2.0, PRIMARY_WIND_ALPHA)
         g_yr = gsod_rain[gsod_rain.index.year == yr].dropna()
         for f_rst, cem in [(0.3, 0.0), (0.6, 0.0), (1.0, 0.0), (0.6, 0.005)]:
             s_p = build_soiling_loss_series(
@@ -675,7 +801,7 @@ def main() -> None:
                 rain_reset_fraction=f_rst,
                 cementation_penalty_frac=cem,
             )
-            sm = summarize_simulation(simulate_dc_output(poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], s_p))
+            sm = summarize_simulation(simulate_dc_output(poa_e["poa_effective"], sub_e["temp_air"], ws_e_2m, s_p))
             param_rain_rows.append(
                 {
                     "case": f"ERA5_{yr}_with_GSOD_rain" + ("_cementation" if cem > 0 else ""),
@@ -688,20 +814,23 @@ def main() -> None:
     param_rain_df = pd.DataFrame(param_rain_rows)
     param_rain_df.to_csv(RESULTS_DIR / "rainfall_reset_parametric.csv", index=False)
 
-    # 6d. Task 4: Thermal-dust coupling heating fraction sweep (f = 0, 0.25, 0.5, 1.0)
+    # 6d. Task 4 + Round 2 Item 4: Thermal-dust coupling sweep (f = 0, 0.25, 0.5, 1.0) on primary baseline
+    #     plus seasonal covariance decomposition at f = 1.0
     coupling_rows = []
     for f_heat in [0.0, 0.25, 0.5, 1.0]:
         for sc in ["low", "middle", "high"]:
             soil_c = build_soiling_loss_series(tmy_poa.index, sc)
             sim_c = simulate_dc_output(
-                tmy_poa["poa_global"],
+                tmy_poa["poa_effective"],
                 tmy_df["temp_air"],
-                tmy_df["wind_speed"],
+                ws_tmy_2m,
                 soil_c,
                 temp_model="faiman",
                 dust_heat_fraction=f_heat,
             )
             sm_c = summarize_simulation(sim_c)
+            ann_mean_prod_pct = -100.0 * (sm_c["temp_loss_pct_of_ideal"] / 100.0) * (sm_c["dust_isothermal_loss_pct_of_ideal"] / 100.0)
+            seas_cov_pct = sm_c["thermal_dust_interaction_pct_of_ideal"] - ann_mean_prod_pct
             coupling_rows.append(
                 {
                     "dust_heat_fraction_f": f_heat,
@@ -710,16 +839,18 @@ def main() -> None:
                     "dust_incremental_loss_pct": sm_c["dust_incremental_loss_pct_of_ideal"],
                     "combined_loss_pct": sm_c["combined_loss_pct_of_ideal"],
                     "interaction_pct": sm_c["thermal_dust_interaction_pct_of_ideal"],
+                    "annual_mean_product_pct": round(ann_mean_prod_pct, 2),
+                    "seasonal_cov_plus_cooling_pct": round(seas_cov_pct, 2),
                     "poa_weighted_tcell_soiled_c": sm_c["poa_weighted_tcell_soiled_c"],
                 }
             )
     coupling_df = pd.DataFrame(coupling_rows)
     coupling_df.to_csv(RESULTS_DIR / "thermal_dust_coupling.csv", index=False)
 
-    # 7. Parametric sensitivity, Task 5 module classes (PERC/TOPCon/HJT), tilt/azimuth (kWh/kWp), and IAM
+    # 7. Parametric sensitivity (on primary IAM-physical + 2 m Faiman baseline)
     sens_cases = [
         ("HJT (-0.0026 /C, Huasun)", dict(gamma=-0.0026, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
-        ("TOPCon (-0.0030 /C, industry N-type)", dict(gamma=-0.0030, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
+        ("TOPCon (-0.0029 /C, Jinko)", dict(gamma=-0.0029, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
         ("PERC (-0.0035 /C, baseline)", dict(gamma=DEFAULT_GAMMA_PDC, albedo=DEFAULT_ALBEDO, tilt=DEFAULT_TILT_DEG)),
         ("Albedo = 0.20", dict(gamma=DEFAULT_GAMMA_PDC, albedo=0.20, tilt=DEFAULT_TILT_DEG)),
         ("Albedo = 0.35 (bright sand)", dict(gamma=DEFAULT_GAMMA_PDC, albedo=0.35, tilt=DEFAULT_TILT_DEG)),
@@ -729,13 +860,13 @@ def main() -> None:
     sens_rows = []
     for label, cfg in sens_cases:
         poa_s = compute_poa_irradiance(
-            tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, surface_tilt=cfg["tilt"], albedo=cfg["albedo"]
+            tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, surface_tilt=cfg["tilt"], albedo=cfg["albedo"], iam_model="physical"
         )
         soil_mid = build_soiling_loss_series(poa_s.index, "middle")
         sim_s = simulate_dc_output(
-            poa_s["poa_global"],
+            poa_s["poa_effective"],
             tmy_df["temp_air"],
-            tmy_df["wind_speed"],
+            ws_tmy_2m,
             soil_mid,
             gamma_pdc=cfg["gamma"],
             temp_model="faiman",
@@ -746,22 +877,24 @@ def main() -> None:
     sens_df = pd.DataFrame(sens_rows)
     sens_df.to_csv(RESULTS_DIR / "sensitivity_analysis.csv", index=False)
 
-    # Task 5a: IAM effect on PVGIS TMY (physical & ashrae vs unadjusted POA)
+    # Task 5a: IAM effect on PVGIS TMY (physical & ashrae vs unadjusted POA, 2 m Faiman)
     iam_rows = []
+    no_iam_clean_2m = summarize_simulation(
+        simulate_dc_output(tmy_poa["poa_global"], tmy_df["temp_air"], ws_tmy_2m, build_soiling_loss_series(tmy_poa.index, "clean"), temp_model="faiman")
+    )["clean_thermal_yield_kwh_kwp"]
     for iam_key in [None, "physical", "ashrae"]:
         poa_i = compute_poa_irradiance(tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, iam_model=iam_key)
         g_col = "poa_effective" if iam_key else "poa_global"
         soil_mid = build_soiling_loss_series(poa_i.index, "middle")
-        sim_i = simulate_dc_output(poa_i[g_col], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid, temp_model="faiman")
+        sim_i = simulate_dc_output(poa_i[g_col], tmy_df["temp_air"], ws_tmy_2m, soil_mid, temp_model="faiman")
         sm_i = summarize_simulation(sim_i)
-        base_clean = tmy_summaries["clean"]["clean_thermal_yield_kwh_kwp"]
         iam_rows.append(
             {
                 "iam_model": iam_key or "none",
                 "effective_poa_kwh_m2": sm_i["annual_poa_kwh_m2"],
                 "clean_thermal_yield_kwh_kwp": sm_i["clean_thermal_yield_kwh_kwp"],
                 "middle_combined_yield_kwh_kwp": sm_i["combined_yield_kwh_kwp"],
-                "iam_optical_loss_pct_vs_no_iam": round((1.0 - sm_i["clean_thermal_yield_kwh_kwp"] / base_clean) * 100.0, 2),
+                "iam_optical_loss_pct_vs_no_iam": round((1.0 - sm_i["clean_thermal_yield_kwh_kwp"] / no_iam_clean_2m) * 100.0, 2),
                 "temp_loss_pct_of_ideal": sm_i["temp_loss_pct_of_ideal"],
             }
         )
@@ -776,8 +909,8 @@ def main() -> None:
         poa_t_noiam = poa_t["poa_global"]
         poa_t_iam = poa_t["poa_effective"]
         soil_mid = build_soiling_loss_series(poa_t.index, "middle")
-        sm_noiam = summarize_simulation(simulate_dc_output(poa_t_noiam, tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid))
-        sm_iam = summarize_simulation(simulate_dc_output(poa_t_iam, tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid))
+        sm_noiam = summarize_simulation(simulate_dc_output(poa_t_noiam, tmy_df["temp_air"], ws_tmy_2m, soil_mid))
+        sm_iam = summarize_simulation(simulate_dc_output(poa_t_iam, tmy_df["temp_air"], ws_tmy_2m, soil_mid))
         eng_rows.append(
             {
                 "sweep_type": "tilt_deg",
@@ -797,8 +930,8 @@ def main() -> None:
             tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, surface_tilt=DEFAULT_TILT_DEG, surface_azimuth=az_deg, iam_model="physical"
         )
         soil_mid = build_soiling_loss_series(poa_a.index, "middle")
-        sm_noiam = summarize_simulation(simulate_dc_output(poa_a["poa_global"], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid))
-        sm_iam = summarize_simulation(simulate_dc_output(poa_a["poa_effective"], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid))
+        sm_noiam = summarize_simulation(simulate_dc_output(poa_a["poa_global"], tmy_df["temp_air"], ws_tmy_2m, soil_mid))
+        sm_iam = summarize_simulation(simulate_dc_output(poa_a["poa_effective"], tmy_df["temp_air"], ws_tmy_2m, soil_mid))
         eng_rows.append(
             {
                 "sweep_type": "azimuth_deg",
@@ -815,17 +948,19 @@ def main() -> None:
         )
     for cls_name, g_val in [
         ("PERC (-0.35%/C)", -0.0035),
+        ("PERC_LONGi (-0.34%/C)", -0.0034),
         ("TOPCon (-0.30%/C)", -0.0030),
         ("TOPCon_Jinko (-0.29%/C)", -0.0029),
-        ("HJT (-0.26%/C)", -0.0026),
+        ("HJT_Huasun (-0.26%/C)", -0.0026),
+        ("HJT_CSI (-0.24%/C)", -0.0024),
     ]:
         poa_m = compute_poa_irradiance(tmy_df, LATITUDE, LONGITUDE, ELEVATION_M, iam_model="physical")
         soil_mid = build_soiling_loss_series(poa_m.index, "middle")
         sm_noiam = summarize_simulation(
-            simulate_dc_output(poa_m["poa_global"], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid, gamma_pdc=g_val)
+            simulate_dc_output(poa_m["poa_global"], tmy_df["temp_air"], ws_tmy_2m, soil_mid, gamma_pdc=g_val)
         )
         sm_iam = summarize_simulation(
-            simulate_dc_output(poa_m["poa_effective"], tmy_df["temp_air"], tmy_df["wind_speed"], soil_mid, gamma_pdc=g_val)
+            simulate_dc_output(poa_m["poa_effective"], tmy_df["temp_air"], ws_tmy_2m, soil_mid, gamma_pdc=g_val)
         )
         eng_rows.append(
             {
@@ -843,29 +978,27 @@ def main() -> None:
         )
     pd.DataFrame(eng_rows).to_csv(RESULTS_DIR / "engineering_geometry_module_sweep.csv", index=False)
 
-    # 7b. Task 6: 2,000-draw Monte Carlo uncertainty & Taylor (1997) analytic propagation
+    # 7b. Task 6 + Round 2 Item 2: 2,000-draw Monte Carlo on IAM-physical baseline with asymmetric GHI bias (-10% to +5%)
     rng = np.random.default_rng(42)
     n_mc = 2000
     tm_keys = ["faiman", "sapm_gp", "sapm_gg", "pvsyst"]
-    # Precompute base thermal components (T_air and solar delta-T per unit POA) for speed
     t_air_arr = tmy_df["temp_air"].to_numpy()
-    ws_arr = tmy_df["wind_speed"].to_numpy()
-    poa_base_arr = tmy_poa["poa_global"].fillna(0.0).to_numpy()
+    ws_10m_arr = ws_tmy_10m.to_numpy()
+    ws_2m_arr = ws_tmy_2m.to_numpy()
+    poa_base_arr = tmy_poa["poa_effective"].fillna(0.0).to_numpy()
     day_idx_arr = np.repeat(np.arange(365), 24)
-    # Handle exactly 8760 hours
     assert len(poa_base_arr) == 8760
 
-    # Precompute thermal delta-T / poa factor for each of the 4 models (linear in POA!)
     import pvlib as _pvlib
 
     dt_per_poa = {}
-    dt_per_poa["faiman"] = 1.0 / (25.0 + 6.84 * ws_arr)
+    dt_per_poa["faiman"] = 1.0 / (25.0 + 6.84 * ws_2m_arr)  # 2 m module-height wind per pvlib docs
     p_gp = _pvlib.temperature.TEMPERATURE_MODEL_PARAMETERS["sapm"]["open_rack_glass_polymer"]
-    dt_per_poa["sapm_gp"] = np.exp(p_gp["a"] + p_gp["b"] * ws_arr) + p_gp["deltaT"] / 1000.0
+    dt_per_poa["sapm_gp"] = np.exp(p_gp["a"] + p_gp["b"] * ws_10m_arr) + p_gp["deltaT"] / 1000.0
     p_gg = _pvlib.temperature.TEMPERATURE_MODEL_PARAMETERS["sapm"]["open_rack_glass_glass"]
-    dt_per_poa["sapm_gg"] = np.exp(p_gg["a"] + p_gg["b"] * ws_arr) + p_gg["deltaT"] / 1000.0
+    dt_per_poa["sapm_gg"] = np.exp(p_gg["a"] + p_gg["b"] * ws_10m_arr) + p_gg["deltaT"] / 1000.0
     p_pv = _pvlib.temperature.TEMPERATURE_MODEL_PARAMETERS["pvsyst"]["freestanding"]
-    dt_per_poa["pvsyst"] = 0.9 * (1.0 - 0.1) / (p_pv["u_c"] + p_pv["u_v"] * ws_arr)
+    dt_per_poa["pvsyst"] = 0.9 * (1.0 - 0.1) / (p_pv["u_c"] + p_pv["u_v"] * ws_10m_arr)
 
     # Precompute Shah (2020) parameter covariance for Low-scenario Monte Carlo draws
     from scipy.optimize import curve_fit as _cf
@@ -914,7 +1047,7 @@ def main() -> None:
     for _ in range(n_mc):
         tm_choice = tm_keys[int(rng.integers(0, len(tm_keys)))]
         gamma_draw = float(rng.uniform(-0.0045, -0.0026))
-        ghi_scale = float(rng.uniform(0.95, 1.05))
+        ghi_scale = float(rng.uniform(0.90, 1.05))  # Asymmetric (-10% to +5%) justified by Mokhtar (2010) vs PVGIS/ERA5/NASA
         rate_draw = float(rng.uniform(0.001, 0.005))  # 0.1 to 0.5 %/day
         clean_low_d = int(rng.integers(10, 21))       # 10 to 20 days around 15-d
         clean_mid_d = int(rng.integers(20, 41))       # 20 to 40 days around 30-d
@@ -972,10 +1105,10 @@ def main() -> None:
     pd.DataFrame(mc_rows).to_csv(RESULTS_DIR / "monte_carlo_uncertainty.csv", index=False)
 
     # Analytic Taylor propagation (Taylor 1997, Ch. 3) for clean thermal loss & middle dust
-    poa_w_dt = float(((t_models["temp_cell_faiman"] - 25.0) * tmy_poa["poa_global"]).sum() / tmy_poa["poa_global"].sum())
-    poa_w_dtsol = float(((t_models["temp_cell_faiman"] - tmy_df["temp_air"]) * tmy_poa["poa_global"]).sum() / tmy_poa["poa_global"].sum())
+    poa_w_dt = float(((t_models["temp_cell_faiman"] - 25.0) * tmy_poa["poa_effective"]).sum() / tmy_poa["poa_effective"].sum())
+    poa_w_dtsol = float(((t_models["temp_cell_faiman"] - tmy_df["temp_air"]) * tmy_poa["poa_effective"]).sum() / tmy_poa["poa_effective"].sum())
     sigma_gamma = (0.0045 - 0.0026) / np.sqrt(12.0)
-    sigma_ghi_rel = 0.05 / np.sqrt(3.0)
+    sigma_ghi_rel = (1.05 - 0.90) / np.sqrt(12.0)  # Uniform(-10%, +5%) SD = 4.33%
     sigma_model = float(thermal_comp_df["temp_loss_pct_of_ideal"].std(ddof=1))
     taylor_temp_gamma_pct = poa_w_dt * sigma_gamma * 100.0
     taylor_temp_ghi_pct = abs(DEFAULT_GAMMA_PDC) * poa_w_dtsol * sigma_ghi_rel * 100.0
@@ -997,12 +1130,12 @@ def main() -> None:
         "taylor_sigma_middle_dust_pct": round(taylor_mid_dust_pct, 2),
     }
 
-    # 7c. Task 7(a): Controlled cleaning-interval comparison (same law across 7, 15, 30, 60 days)
+    # 7c. Task 7(a): Controlled cleaning-interval comparison (same law across 7, 15, 30, 60 days on primary baseline)
     controlled_rows = []
     for law_key, law_label in [("low", "Power-law (Shah 2020 Al Ain fit)"), ("middle", "Linear (0.30%/day, IEA-PVPS)")]:
         for interval_d in [7, 15, 30, 60]:
             s_ctrl = build_soiling_loss_series(tmy_poa.index, law_key, cleaning_interval_days=interval_d)
-            sim_ctrl = simulate_dc_output(tmy_poa["poa_global"], tmy_df["temp_air"], tmy_df["wind_speed"], s_ctrl)
+            sim_ctrl = simulate_dc_output(tmy_poa["poa_effective"], tmy_df["temp_air"], ws_tmy_2m, s_ctrl)
             sm_ctrl = summarize_simulation(sim_ctrl)
             controlled_rows.append(
                 {
@@ -1016,7 +1149,7 @@ def main() -> None:
             )
     pd.DataFrame(controlled_rows).to_csv(RESULTS_DIR / "soiling_interval_controlled.csv", index=False)
 
-    # 7d. Task 7(c): pvlib.soiling.kimber and pvlib.soiling.hsu comparison (2023-2025 ERA5 + CAMS PM)
+    # 7d. Task 7(c): pvlib.soiling.kimber and pvlib.soiling.hsu comparison (2023-2025 ERA5 + CAMS PM, IAM+2m)
     aq_df = pd.read_csv(DATA_DIR / "abudhabi_air_quality_2023_2025.csv", index_col=0, parse_dates=True)
     if aq_df.index.tz is None:
         aq_df.index = aq_df.index.tz_localize("UTC")
@@ -1024,16 +1157,15 @@ def main() -> None:
     pvlib_soil_rows = []
     for yr in [2023, 2024, 2025]:
         sub_e = era5_df[era5_df.index.year == yr]
-        poa_e = compute_poa_irradiance(sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0)
+        poa_e = compute_poa_irradiance(sub_e, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0, iam_model="physical")
+        ws_e_2m = scale_wind_speed_height(sub_e["wind_speed"], 10.0, 2.0, alpha=0.143)
         rain_h = sub_e["precip_mm"]
         rain_d = rain_h.resample("D").sum()
         aq_y = aq_df[aq_df.index.year == yr]
 
-        # 1) Linear High (0.30%/d, 5 mm reset) & Linear Middle (30-d wash)
         s_lin_high = build_soiling_loss_series(poa_e.index, "high", daily_precip_mm=rain_d, rain_threshold_mm=5.0)
         s_lin_mid = build_soiling_loss_series(poa_e.index, "middle", daily_precip_mm=rain_d, rain_threshold_mm=5.0)
 
-        # 2) Kimber rain-only (grace=14d default, threshold=6mm, rate=0.0030, max=0.60) and Kimber 30-d wash
         k_rain14 = _pvlib.soiling.kimber(
             rain_d, cleaning_threshold=6.0, soiling_loss_rate=0.0030, grace_period=14, max_soiling=0.60
         ).reindex(poa_e.index.normalize()).set_axis(poa_e.index)
@@ -1043,7 +1175,6 @@ def main() -> None:
             manual_wash_dates=wash_dates
         ).reindex(poa_e.index.normalize()).set_axis(poa_e.index)
 
-        # 3) HSU fixed-velocity model (CAMS pm2_5 & pm10 converted ug/m3 -> g/m3)
         hsu_sr = _pvlib.soiling.hsu(
             rainfall=rain_h,
             cleaning_threshold=5.0,
@@ -1062,7 +1193,7 @@ def main() -> None:
             ("Kimber Middle (30-d wash, 14-d grace)", k_mid30),
         ]:
             sm_p = summarize_simulation(
-                simulate_dc_output(poa_e["poa_global"], sub_e["temp_air"], sub_e["wind_speed"], s_ser)
+                simulate_dc_output(poa_e["poa_effective"], sub_e["temp_air"], ws_e_2m, s_ser)
             )
             pvlib_soil_rows.append(
                 {
@@ -1075,23 +1206,23 @@ def main() -> None:
             )
     pd.DataFrame(pvlib_soil_rows).to_csv(RESULTS_DIR / "pvlib_soiling_comparison.csv", index=False)
 
-    # 7e. Task 7(d): Wind-height power-law correction (10 m -> 2 m) sensitivity for Faiman (2008)
+    # 7e. Task 7(d): Wind-height power-law correction (10 m -> 2 m) sensitivity for Faiman (2008) (IAM physical)
     wind_rows = []
     sub_e23 = era5_df[era5_df.index.year == 2023]
-    poa_e23 = compute_poa_irradiance(sub_e23, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0)
+    poa_e23 = compute_poa_irradiance(sub_e23, LATITUDE, LONGITUDE, ELEVATION_M, solar_time_offset_minutes=-30.0, iam_model="physical")
     for ds_lbl, df_w, poa_w in [("PVGIS_TMY", tmy_df, tmy_poa), ("ERA5_2023", sub_e23, poa_e23)]:
         for alpha_lbl, alpha_val in [("Unadjusted 10 m (alpha=0)", 0.0), ("Open terrain 2 m (alpha=0.143)", 0.143), ("Rough terrain 2 m (alpha=0.20)", 0.20)]:
             ws_adj = scale_wind_speed_height(df_w["wind_speed"], from_height_m=10.0, to_height_m=2.0, alpha=alpha_val)
             soil_clean = build_soiling_loss_series(poa_w.index, "clean")
             sm_w = summarize_simulation(
-                simulate_dc_output(poa_w["poa_global"], df_w["temp_air"], ws_adj, soil_clean, temp_model="faiman")
+                simulate_dc_output(poa_w["poa_effective"], df_w["temp_air"], ws_adj, soil_clean, temp_model="faiman")
             )
             wind_rows.append(
                 {
                     "dataset": ds_lbl,
                     "wind_height_case": alpha_lbl,
                     "alpha": alpha_val,
-                    "daytime_mean_ws_ms": round(float(ws_adj[poa_w["poa_global"] > 10.0].mean()), 2),
+                    "daytime_mean_ws_ms": round(float(ws_adj[poa_w["poa_effective"] > 10.0].mean()), 2),
                     "daytime_mean_tcell_c": sm_w["daytime_mean_tcell_clean_c"],
                     "poa_weighted_tcell_c": sm_w["poa_weighted_tcell_clean_c"],
                     "temp_loss_pct": sm_w["temp_loss_pct_of_ideal"],
@@ -1103,24 +1234,31 @@ def main() -> None:
     # 8. Save master summary metrics JSON
     era5_stats = {
         "years": "2005-2023",
+        "rain_source": "NOAA GSOD Station 41217 (with ERA5 rain sensitivity)",
         "n_years": int(len(era5_interannual_df)),
         "ghi_mean_kwh_m2": round(float(era5_interannual_df["ghi_kwh_m2"].mean()), 2),
         "ghi_std_kwh_m2": round(float(era5_interannual_df["ghi_kwh_m2"].std(ddof=1)), 2),
+        "poa_no_iam_mean_kwh_m2": round(float(era5_interannual_df["poa_no_iam_kwh_m2"].mean()), 2),
         "poa_mean_kwh_m2": round(float(era5_interannual_df["poa_kwh_m2"].mean()), 2),
         "transposition_gain_mean": round(float(era5_interannual_df["transposition_gain_poa_ghi"].mean()), 4),
         "temp_loss_mean_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].mean()), 2),
         "temp_loss_std_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].std(ddof=1)), 2),
         "temp_loss_min_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].min()), 2),
         "temp_loss_max_pct": round(float(era5_interannual_df["temp_loss_pct_of_ideal"].max()), 2),
-        "middle_dust_mean_pct": round(float(era5_interannual_df["middle_dust_incr_pct"].mean()), 2),
-        "middle_dust_min_pct": round(float(era5_interannual_df["middle_dust_incr_pct"].min()), 2),
-        "middle_dust_max_pct": round(float(era5_interannual_df["middle_dust_incr_pct"].max()), 2),
-        "high_dust_mean_pct": round(float(era5_interannual_df["high_dust_incr_pct"].mean()), 2),
-        "high_dust_std_pct": round(float(era5_interannual_df["high_dust_incr_pct"].std(ddof=1)), 2),
-        "high_dust_min_pct": round(float(era5_interannual_df["high_dust_incr_pct"].min()), 2),
-        "high_dust_max_pct": round(float(era5_interannual_df["high_dust_incr_pct"].max()), 2),
-        "rain_events_ge_5mm_mean": round(float(era5_interannual_df["rain_events_ge_5mm"].mean()), 2),
-        "rain_events_ge_5mm_median": float(era5_interannual_df["rain_events_ge_5mm"].median()),
+        "gsod_middle_dust_mean_pct": round(float(era5_interannual_df["gsod_middle_dust_incr_pct"].mean()), 2),
+        "gsod_middle_dust_min_pct": round(float(era5_interannual_df["gsod_middle_dust_incr_pct"].min()), 2),
+        "gsod_middle_dust_max_pct": round(float(era5_interannual_df["gsod_middle_dust_incr_pct"].max()), 2),
+        "gsod_high_dust_mean_pct": round(float(era5_interannual_df["gsod_high_dust_incr_pct"].mean()), 2),
+        "gsod_high_dust_std_pct": round(float(era5_interannual_df["gsod_high_dust_incr_pct"].std(ddof=1)), 2),
+        "gsod_high_dust_min_pct": round(float(era5_interannual_df["gsod_high_dust_incr_pct"].min()), 2),
+        "gsod_high_dust_max_pct": round(float(era5_interannual_df["gsod_high_dust_incr_pct"].max()), 2),
+        "era5_rain_middle_dust_min_pct": round(float(era5_interannual_df["era5_middle_dust_incr_pct"].min()), 2),
+        "era5_rain_middle_dust_max_pct": round(float(era5_interannual_df["era5_middle_dust_incr_pct"].max()), 2),
+        "era5_rain_high_dust_mean_pct": round(float(era5_interannual_df["era5_high_dust_incr_pct"].mean()), 2),
+        "era5_rain_high_dust_min_pct": round(float(era5_interannual_df["era5_high_dust_incr_pct"].min()), 2),
+        "era5_rain_high_dust_max_pct": round(float(era5_interannual_df["era5_high_dust_incr_pct"].max()), 2),
+        "gsod_rain_events_ge_5mm_mean": round(float(era5_interannual_df["gsod_rain_events_ge_5mm"].mean()), 2),
+        "gsod_rain_events_ge_5mm_median": float(era5_interannual_df["gsod_rain_events_ge_5mm"].median()),
     }
     summary_payload = {
         "location": {"city": "Abu Dhabi, UAE", "latitude": LATITUDE, "longitude": LONGITUDE, "elevation_m": ELEVATION_M},
@@ -1131,6 +1269,8 @@ def main() -> None:
             "tilt_deg": DEFAULT_TILT_DEG,
             "azimuth_deg": 180.0,
             "albedo": DEFAULT_ALBEDO,
+            "iam_model": "physical (n=1.526, K=4.0, L=0.002) + marion_diffuse",
+            "faiman_wind_height_m": "2.0 m (power-law alpha=0.143 from 10 m)",
         },
         "shah2020_power_law_fit": {
             "days": SHAH2020_DAYS.tolist(),
@@ -1142,8 +1282,12 @@ def main() -> None:
             **shah_ci,
         },
         "pvgis_tmy_scenarios": tmy_summaries,
+        "baseline_comparison": baseline_comp_rows,
         "thermal_model_comparison_with_middle_dust": thermal_rows,
+        "thermal_model_all_scenarios": thermal_all_rows,
         "era5_interannual_2005_2023_summary": era5_stats,
+        "ground_comparison_mokhtar2010": ground_rows,
+        "ghi_bias_minus7pct_sensitivity": ghi_m7_rows,
         "dataset_comparison": dataset_rows,
         "rainfall_sensitivity": rain_sources_rows,
         "rainfall_reset_parametric": param_rain_rows,

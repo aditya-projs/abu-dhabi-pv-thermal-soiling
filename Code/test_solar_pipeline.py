@@ -300,7 +300,7 @@ def test_generated_results_and_figures_exist() -> None:
 
 
 def test_manuscript_pdf_no_raw_latex_and_ordered_figures() -> None:
-    """Verify compiled manuscript PDF has no raw LaTeX commands and figures are in numeric order."""
+    """Verify compiled manuscript PDF has no raw LaTeX tokens, figures are ordered, and Abstract <= 200 words."""
     import re
     import pymupdf
 
@@ -312,6 +312,11 @@ def test_manuscript_pdf_no_raw_latex_and_ordered_figures() -> None:
     fig_nums = [int(m) for m in re.findall(r"!\[Figure\s+(\d+):", md_text)]
     assert fig_nums == sorted(fig_nums) and len(fig_nums) >= 5
 
+    # Verify Abstract <= 200 words
+    abs_block = md_text.split("## Abstract", 1)[1].split("## 1.", 1)[0]
+    abs_words = [w for w in abs_block.strip().split() if w != "---"]
+    assert len(abs_words) <= 200, f"Abstract has {len(abs_words)} words (> 200)"
+
     doc = pymupdf.open(pdf_path)
     full_text = "\n".join(page.get_text() for page in doc)
     doc.close()
@@ -319,3 +324,22 @@ def test_manuscript_pdf_no_raw_latex_and_ordered_figures() -> None:
     assert not re.search(r"\barrow\b", full_text), "Raw 'arrow' token found in manuscript.pdf"
     for bad in ["\\frac", "\\Bigl", "\\Bigr", "\\sqrt", "\\delta", "\\mathrm", "\\text{", "\\bar", "\\hat", "\\overline", "overline", "\\cos", "\\leftarrow", "\\rightarrow"]:
         assert bad not in full_text, f"Raw LaTeX token {bad} found in manuscript.pdf"
+
+
+def test_round2_rebaseline_ground_and_gsod_outputs() -> None:
+    """Verify Round 2 re-baseline, Mokhtar (2010) ground table, -7% GHI sensitivity, and GSOD 2005-2024 outputs."""
+    for fname in [
+        "baseline_comparison.csv",
+        "thermal_model_all_scenarios.csv",
+        "ground_comparison_mokhtar2010.csv",
+        "ghi_bias_minus7pct_sensitivity.csv",
+        "era5_gsod_interannual_2005_2024.csv",
+    ]:
+        assert (RESULTS_DIR / fname).exists(), f"Missing {fname}"
+
+    gnd = pd.read_csv(RESULTS_DIR / "ground_comparison_mokhtar2010.csv")
+    assert len(gnd) == 5
+    m7 = pd.read_csv(RESULTS_DIR / "ghi_bias_minus7pct_sensitivity.csv")
+    assert (m7["yield_delta_kwh_kwp"] < 0).all()
+    e20 = pd.read_csv(RESULTS_DIR / "era5_gsod_interannual_2005_2024.csv")
+    assert len(e20) == 20

@@ -121,6 +121,8 @@ def _latex_core_to_html(expr: str) -> str:
         (r"\ne", "&ne;"),
         (r"\times", "&times;"),
         (r"\pm", "&plusmn;"),
+        (r"\sum", "&Sigma;"),
+        (r"\prod", "&Pi;"),
         (r"\in", "&isin;"),
         (r"\to", "&rarr;"),
         (r"\cdot", "&middot;"),
